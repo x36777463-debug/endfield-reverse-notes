@@ -251,6 +251,52 @@ namespace Ruri.RipperHook.BlenderBridge
             return b.Build();
         }
 
+        /// <summary>某一行的 (folder, leaf) —— 进目录时取显示名</summary>
+        public static PinnedTable FolderOf(CabMapHandle map, int row, string query, string folder)
+        {
+            string dir = "", leaf = "";
+            if (map != null && row >= 0 && row < map.Rows.Count)
+            {
+                var n = map.Rows[row].Name ?? "";
+                int slash = n.LastIndexOf('/');
+                dir = slash > 0 ? n.Substring(0, slash) : "";
+                leaf = slash >= 0 ? n.Substring(slash + 1) : n;
+            }
+            var b = new PinnedTable.Builder("core.folders.of", map);
+            b.SetRowCount(1);
+            b.Text("folder", new[] { dir });
+            b.Text("leaf", new[] { leaf });
+            return b.Build();
+        }
+
+        /// <summary>按路径查宿主 cab（列 cab）</summary>
+        public static PinnedTable Select(CabMapHandle map, string query)
+        {
+            var cabs = new List<string>();
+            var rows = new List<long>();
+            if (map != null && !string.IsNullOrEmpty(query))
+            {
+                for (int i = 0; i < map.Rows.Count; i++)
+                {
+                    var n = map.Rows[i].Name ?? "";
+                    if (n.Equals(query, StringComparison.OrdinalIgnoreCase) ||
+                        n.EndsWith("/" + query, StringComparison.OrdinalIgnoreCase) ||
+                        n.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        var cab = map.Rows[i].Cab ?? "";
+                        if (!cabs.Contains(cab)) cabs.Add(cab);
+                        rows.Add(i);
+                        if (cabs.Count > 64) break;
+                    }
+                }
+            }
+            var b = new PinnedTable.Builder("core.select", map);
+            b.SetRowCount(cabs.Count);
+            b.Text("cab", cabs.ToArray(), ColumnRole.Key);
+            b.Int("row", rows.ToArray());
+            return b.Build();
+        }
+
         public static byte[] FolderFiles(CabMapHandle map, string folder)
         {
             if (map == null) return Array.Empty<byte>();
