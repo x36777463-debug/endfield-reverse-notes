@@ -283,57 +283,44 @@ namespace Ruri.RipperHook.BlenderBridge
         public static PinnedTable Roots(string seed)
         {
             var p = Load(seed);
-            int n = Math.Min(p.TransformNames.Count, 1);
-            var nm = Enumerable.Range(0, n).Select(i => p.TransformNames[i]).ToArray();
-            var act = Enumerable.Repeat(1L, n).ToArray();
+            // 根节点 = 骨骼最多的网格（body）
+            var rootName = "root";
+            if (p.MeshKeys.Count > 0) rootName = p.MeshKeys.OrderByDescending(k => k.Length).First();
+            var sd = new[] { seed ?? "" };
             var b = new PinnedTable.Builder("core.statement.roots");
-            b.SetRowCount(n);
-            b.Int ("node", Enumerable.Range(0, n).Select(i => (long)i).ToArray());
-            b.Text("name", nm, ColumnRole.Label);
-            b.Int ("active", act);
+            b.SetRowCount(1);
+            b.Text("seed", sd, ColumnRole.Key);
+            b.Int ("node", new long[] { 0 });
+            b.Text("label", new[] { rootName }, ColumnRole.Label);
+            b.Text("kind", new[] { "empty" });
+            b.Real("px", new double[] { 0 }); b.Real("py", new double[] { 0 }); b.Real("pz", new double[] { 0 });
+            b.Real("qx", new double[] { 0 }); b.Real("qy", new double[] { 0 }); b.Real("qz", new double[] { 0 }); b.Real("qw", new double[] { 1 });
+            b.Real("sx", new double[] { 1 }); b.Real("sy", new double[] { 1 }); b.Real("sz", new double[] { 1 });
             return b.Build();
         }
 
-        public static PinnedTable Nodes(string seed)
+        /// <summary>core.statement.avatars —— skeleton → avatar 映射</summary>
+        public static PinnedTable Avatars(string seed)
         {
             var p = Load(seed);
-            int n = p.TransformNames.Count;
-            var names = p.TransformNames.ToArray();
-            var paths = p.TransformPath.ToArray();
-            var kinds = Enumerable.Repeat("empty", n).ToArray();
-            var parent = p.TransformParent.Select(x => (long)x).ToArray();
-            var zeros = new double[n];
-            var ones = Enumerable.Repeat(1.0, n).ToArray();
-            var qw = Enumerable.Repeat(1.0, n).ToArray();
-            var act = Enumerable.Repeat(1L, n).ToArray();
-            var empty = Enumerable.Repeat("", n).ToArray();
-
-            var b = new PinnedTable.Builder("core.statement.nodes");
-            b.SetRowCount(n);
-            b.Int ("node", Enumerable.Range(0, n).Select(i => (long)i).ToArray());
-            b.Int ("parent", parent);
-            b.Text("name", names, ColumnRole.Label);
-            b.Text("path", paths);
-            b.Text("kind", kinds, ColumnRole.Facet);
-            b.Int ("active", act);
-            b.Int ("active_self", act);
-            b.Int ("component_enabled", act);
-            b.Text("mesh", empty);
-            b.Text("skeleton", empty);
-            b.Text("materials", empty);
-            b.Text("anchor", empty);
-            b.Real("px", zeros); b.Real("py", zeros); b.Real("pz", zeros);
-            b.Real("qx", zeros); b.Real("qy", zeros); b.Real("qz", zeros); b.Real("qw", qw);
-            b.Real("sx", ones); b.Real("sy", ones); b.Real("sz", ones);
-            b.Int ("light_kind", Enumerable.Repeat(-1L, n).ToArray());
-            b.Text("tag", empty);
-            b.Int ("shadows", Enumerable.Repeat(-1L, n).ToArray());
-            b.Int ("layer", zeros.Select(x => (long)x).ToArray());
-            b.Text("avatar", empty);
+            var skels = p.MeshObjects
+                .Select(m => (string)F(m, "m_Name") ?? "")
+                .Where(n2 => n2.Length > 0)
+                .Select(n2 => "skeleton_" + n2)
+                .Distinct().ToArray();
+            var avs = skels.Select(x => x.Replace("skeleton_", "avatar_")).ToArray();
+            var b = new PinnedTable.Builder("core.statement.avatars");
+            b.SetRowCount(skels.Length);
+            b.Text("skeleton", skels, ColumnRole.Key);
+            b.Text("avatar", avs);
             return b.Build();
         }
 
-        /// <summary>core.statement.meshes —— 从 AnimeStudio 的 Mesh 对象直接建</summary>
+        /// <summary>core.statement.scene_lighting —— 空表（角色不需要）</summary>
+        public static PinnedTable Empty(string id)
+            => new PinnedTable.Builder(id).Build();
+
+        /// <summary>core.statement.meshes</summary>
         public static PinnedTable Meshes(string seed)
         {
             var p = Load(seed);
@@ -342,185 +329,265 @@ namespace Ruri.RipperHook.BlenderBridge
             var positions = new string[n]; var normals = new string[n]; var tangents = new string[n];
             var colors = new string[n]; var uvSets = new string[n]; var uv = new string[n];
             var bonesA = new string[n]; var skelA = new string[n];
-            var idxBlob = new List<byte[]>(); var secBlob = new List<byte[]>();
-            var bindBlob = new List<byte[]>(); var skinBlob = new List<byte[]>();
             var lod = new long[n]; var baked = new long[n];
-
             for (int i = 0; i < n; i++)
             {
                 var m = p.MeshObjects[i];
                 var nm = (string)F(m, "m_Name") ?? ("mesh_" + i);
                 key[i] = nm; name[i] = nm;
-                lod[i] = 0; baked[i] = 0;
-
                 positions[i] = JoinFloats(F(m, "m_Vertices"));
                 normals[i]   = JoinFloats(F(m, "m_Normals"));
                 tangents[i]  = JoinFloats(F(m, "m_Tangents"));
                 colors[i]    = JoinFloats(F(m, "m_Colors"));
-
-                // UV：m_UV0 是主集
                 var uv0 = JoinFloats(F(m, "m_UV0"));
                 uvSets[i] = uv0.Length > 0 ? "0" : "";
                 uv[i] = uv0;
-
-                // 索引：uint32
-                idxBlob.Add(PackInts(F(m, "m_Indices"), 4));
-                // 子网格 → sections (first, count, slot)
-                secBlob.Add(PackSections(F(m, "m_SubMeshes")));
-
-                // 骨骼：m_BoneNameHashes + m_BindPose
                 var hashes = F(m, "m_BoneNameHashes") as System.Collections.IEnumerable;
-                var poses  = F(m, "m_BindPose") as System.Collections.IEnumerable;
                 var boneNames = new List<string>();
                 if (hashes != null)
                     foreach (var h in hashes)
                         boneNames.Add("bone_" + Convert.ToUInt32(h ?? 0u).ToString("X8"));
                 bonesA[i] = string.Join(";", boneNames);
                 skelA[i]  = boneNames.Count > 0 ? ("skeleton_" + nm) : "";
-                bindBlob.Add(PackFloats(poses));
+            }
+            // 4 个 blob 列
+            var idxB = new byte[n][]; var secB = new byte[n][]; var skinB = new byte[n][]; var bindB = new byte[n][];
+            for (int i = 0; i < n; i++)
+            {
+                var m = p.MeshObjects[i];
+                idxB[i]  = PackU32(F(m, "m_Indices"));
+                secB[i]  = PackSections(F(m, "m_SubMeshes"));
+                bindB[i] = PackF32(F(m, "m_BindPose"));
+                skinB[i] = Array.Empty<byte>();
             }
 
             var b = new PinnedTable.Builder("core.statement.meshes");
             b.SetRowCount(n);
+            b.Blob("indices",   idxB);
+            b.Blob("sections",  secB);
+            b.Blob("skin",      skinB);
+            b.Blob("bindposes", bindB);
             b.Text("key", key, ColumnRole.Key);
             b.Text("name", name, ColumnRole.Label);
-            b.Text("positions", positions);
-            b.Text("normals", normals);
-            b.Text("tangents", tangents);
-            b.Text("colors", colors);
+            // 以下 5 列是 float32 字节流（np.frombuffer 读）
+            var posB = new byte[n][]; var norB = new byte[n][]; var tanB = new byte[n][];
+            var colB = new byte[n][]; var uvB  = new byte[n][];
+            for (int i = 0; i < n; i++)
+            {
+                var m = p.MeshObjects[i];
+                posB[i] = PackF32(F(m, "m_Vertices"));
+                norB[i] = PackF32(F(m, "m_Normals"));
+                tanB[i] = PackF32(F(m, "m_Tangents"));
+                colB[i] = PackF32(F(m, "m_Colors"));
+                uvB[i]  = PackF32(F(m, "m_UV0"));
+            }
+            b.Blob("positions", posB);
+            b.Blob("normals",   norB);
+            b.Blob("tangents",  tanB);
+            b.Blob("colors",    colB);
             b.Text("uvSets", uvSets);
-            b.Text("uv", uv);
+            b.Blob("uv",        uvB);
             b.Text("bones", bonesA);
             b.Text("skeleton", skelA);
             b.Int ("lod", lod); b.Int ("baked", baked);
             return b.Build();
         }
+        private static byte[] PackU32(object seq)
+        {
+            var l = new List<byte>();
+            if (seq is System.Collections.IEnumerable e)
+                foreach (var v in e) { l.AddRange(BitConverter.GetBytes(Convert.ToUInt32(v ?? 0u))); if (l.Count > 4000000) break; }
+            return l.ToArray();
+        }
+        private static byte[] PackSections(object subs)
+        {
+            var l = new List<byte>(); int first = 0; int slot = 0;
+            if (subs is System.Collections.IEnumerable e)
+                foreach (var s in e)
+                {
+                    var cnt = Convert.ToInt32(F(s, "indexCount") ?? 0);
+                    l.AddRange(BitConverter.GetBytes(first));
+                    l.AddRange(BitConverter.GetBytes(cnt));
+                    l.AddRange(BitConverter.GetBytes(slot));
+                    first += cnt; slot++;
+                }
+            return l.ToArray();
+        }
+        private static byte[] PackF32(object seq)
+        {
+            var l = new List<byte>();
+            if (seq is System.Collections.IEnumerable e)
+                foreach (var v in e) { float x = 0; try { x = Convert.ToSingle(v ?? 0f); } catch { } l.AddRange(BitConverter.GetBytes(x)); if (l.Count > 4000000) break; }
+            return l.ToArray();
+        }
 
         private static string JoinFloats(object seq)
         {
             if (seq is not System.Collections.IEnumerable e) return "";
-            var sb = new StringBuilder();
-            int k = 0;
+            var sb = new StringBuilder(); int k = 0;
             foreach (var v in e)
             {
                 if (k++ > 0) sb.Append(' ');
-                sb.Append(Convert.ToSingle(v ?? 0f).ToString("R",
-                    System.Globalization.CultureInfo.InvariantCulture));
+                sb.Append(Convert.ToSingle(v ?? 0f).ToString("R", System.Globalization.CultureInfo.InvariantCulture));
                 if (k > 400000) break;
             }
             return sb.ToString();
         }
-
-        private static byte[] PackInts(object seq, int size)
+        public static PinnedTable Nodes(string seed)
         {
-            var list = new List<byte>();
-            if (seq is System.Collections.IEnumerable e)
-                foreach (var v in e)
-                {
-                    var x = Convert.ToUInt32(v ?? 0u);
-                    list.AddRange(BitConverter.GetBytes(x));
-                    if (list.Count > 4000000) break;
-                }
-            return list.ToArray();
-        }
+            var p = Load(seed);
+            int meshes = p.MeshObjects.Count;
+            int n = meshes + 1;
 
-        private static byte[] PackSections(object subs)
-        {
-            var list = new List<byte>();
-            int first = 0;
-            if (subs is System.Collections.IEnumerable e)
+            var node=new long[n]; var parent=new long[n];
+            var nameA=new string[n]; var pathA=new string[n]; var kindA=new string[n];
+            var active=new long[n]; var activeSelf=new long[n]; var compEn=new long[n];
+            var meshA=new string[n]; var skelA=new string[n]; var matA=new string[n]; var anchor=new string[n];
+            var px=new double[n]; var py=new double[n]; var pz=new double[n];
+            var qx=new double[n]; var qy=new double[n]; var qz=new double[n]; var qw=new double[n];
+            var sx=new double[n]; var sy=new double[n]; var sz=new double[n];
+            var lk=new long[n]; var lr=new double[n]; var lg=new double[n]; var lb=new double[n];
+            var lint=new double[n]; var lrange=new double[n]; var lreach=new double[n];
+            var lang=new double[n]; var linner=new double[n]; var lw=new double[n]; var lh=new double[n];
+            var lshadow=new long[n]; var lres=new long[n]; var lvol=new long[n]; var lspec=new double[n];
+            var lfade=new string[n]; var lparam=new string[n];
+            var ortho=new long[n]; var fov=new double[n]; var near=new double[n]; var far=new double[n]; var orthos=new double[n];
+            var tag=new string[n]; var castSh=new long[n]; var mainSh=new long[n]; var twoSh=new long[n];
+            var opn=new string[n]; var opv=new string[n]; var coll=new string[n]; var layer=new long[n];
+            var ava=new string[n]; var srcObj=new string[n];
+
+            var rootName = seed + "_root";
+            nameA[0]=rootName; pathA[0]=rootName; kindA[0]="empty";
+            active[0]=1; activeSelf[0]=1; compEn[0]=1;
+            qw[0]=1; sx[0]=1; sy[0]=1; sz[0]=1;
+            lk[0]=-1; lshadow[0]=-1; castSh[0]=-1; mainSh[0]=-1; twoSh[0]=-1;
+            for (int i=0;i<n;i++){ lfade[i]=""; lparam[i]=""; opn[i]=""; opv[i]=""; coll[i]=""; srcObj[i]=""; }
+
+            var matNames = p.Materials.Select(m => (string)F(m,"m_Name") ?? "").Where(s=>s.Length>0).Distinct().ToList();
+            for (int i=0;i<meshes;i++)
             {
-                int slot = 0;
-                foreach (var s in e)
-                {
-                    var cnt = Convert.ToInt32(F(s, "indexCount") ?? 0);
-                    list.AddRange(BitConverter.GetBytes(first));
-                    list.AddRange(BitConverter.GetBytes(cnt));
-                    list.AddRange(BitConverter.GetBytes(slot));
-                    first += cnt; slot++;
-                }
+                var mo = p.MeshObjects[i];
+                var mn = (string)F(mo,"m_Name") ?? ("mesh_"+i);
+                int k = i+1;
+                node[k]=k; parent[k]=0; nameA[k]=mn; pathA[k]=rootName+"/"+mn;
+                var hs = F(mo,"m_BoneNameHashes") as System.Collections.IEnumerable;
+                int bc=0; if(hs!=null) foreach(var _ in hs) bc++;
+                kindA[k]= bc>0 ? "skinned" : "mesh";
+                active[k]=1; activeSelf[k]=1; compEn[k]=1;
+                meshA[k]=mn; skelA[k]= bc>0 ? ("skeleton_"+mn) : "";
+                var hit = matNames.FirstOrDefault(x => mn.Contains(x,StringComparison.OrdinalIgnoreCase) || x.Contains(mn,StringComparison.OrdinalIgnoreCase));
+                matA[k]= hit ?? (matNames.Count>0 ? matNames[0] : "");
+                qw[k]=1; sx[k]=1; sy[k]=1; sz[k]=1;
+                lk[k]=-1; lshadow[k]=-1; castSh[k]=-1; mainSh[k]=-1; twoSh[k]=-1;
+                ava[k]= bc>0 ? ("avatar_"+mn) : "";
             }
-            return list.ToArray();
-        }
 
-        private static byte[] PackFloats(object seq)
-        {
-            var list = new List<byte>();
-            if (seq is System.Collections.IEnumerable e)
-                foreach (var v in e)
-                {
-                    float fv = 0;
-                    try { fv = Convert.ToSingle(v ?? 0f); } catch { }
-                    list.AddRange(BitConverter.GetBytes(fv));
-                    if (list.Count > 4000000) break;
-                }
-            return list.ToArray();
+            var b = new PinnedTable.Builder("core.statement.nodes");
+            b.SetRowCount(n);
+            b.Int ("node", node);
+            b.Int ("parent", parent);
+            b.Text("name", nameA, ColumnRole.Label);
+            b.Text("path", pathA);
+            b.Text("kind", kindA, ColumnRole.Facet);
+            b.Int ("active", active);
+            b.Int ("active_self", activeSelf);
+            b.Int ("component_enabled", compEn);
+            b.Text("mesh", meshA);
+            b.Text("skeleton", skelA);
+            b.Text("materials", matA);
+            b.Text("anchor", anchor);
+            b.Real("px",px); b.Real("py",py); b.Real("pz",pz);
+            b.Real("qx",qx); b.Real("qy",qy); b.Real("qz",qz); b.Real("qw",qw);
+            b.Real("sx",sx); b.Real("sy",sy); b.Real("sz",sz);
+            b.Int ("light_kind", lk);
+            b.Real("light_r",lr); b.Real("light_g",lg); b.Real("light_b",lb);
+            b.Real("light_intensity",lint); b.Real("light_range",lrange); b.Real("light_reach",lreach);
+            b.Real("light_angle",lang); b.Real("light_inner_angle",linner);
+            b.Real("light_width",lw); b.Real("light_height",lh);
+            b.Int ("light_shadows",lshadow); b.Int ("light_shadow_resolution",lres);
+            b.Int ("light_volume",lvol); b.Real("light_specular",lspec);
+            b.Text("light_fade",lfade); b.Text("light_parameters",lparam);
+            b.Int ("ortho",ortho); b.Real("fov",fov); b.Real("near",near); b.Real("far",far); b.Real("ortho_size",orthos);
+            b.Text("tag",tag);
+            b.Int ("cast_shadows",castSh); b.Int ("main_light_shadows",mainSh); b.Int ("two_sided_shadows",twoSh);
+            b.Text("object_parameter_names",opn); b.Text("object_parameters",opv);
+            b.Text("collection",coll);
+            b.Int ("layer",layer);
+            b.Text("avatar",ava);
+            b.Text("source_object",srcObj);
+            Console.WriteLine($"[Stmt] nodes {n} 行 / 54 列");
+            return b.Build();
         }
-
-        /// <summary>core.statement.materials —— 长格式：每行一个属性</summary>
+        /// <summary>core.statement.materials —— 长格式（material/kind/name/texture/property/x,y,z,w）</summary>
         public static PinnedTable Materials(string seed)
         {
             var p = Load(seed);
-            var keys = new List<string>();
-            var kinds = new List<string>();
-            var props = new List<string>();
-            var texs = new List<string>();
-            var vals = new List<string>();
-            var owners = new List<string>();
+            var Lmat = new List<string>(); var Lkind = new List<string>(); var Lname = new List<string>();
+            var Ltex  = new List<string>(); var Lprop = new List<string>();
+            var Lx = new List<double>(); var Ly = new List<double>(); var Lz = new List<double>(); var Lw = new List<double>();
+
+            void Add(string mat, string kind, string name, string tex, string prop, double x, double y, double z, double w)
+            { Lmat.Add(mat); Lkind.Add(kind); Lname.Add(name ?? ""); Ltex.Add(tex ?? ""); Lprop.Add(prop ?? ""); Lx.Add(x); Ly.Add(y); Lz.Add(z); Lw.Add(w); }
 
             foreach (var mo in p.Materials)
             {
                 var nm = (string)F(mo, "m_Name") ?? "material";
-                keys.Add(nm); kinds.Add("m"); props.Add(nm); texs.Add(""); vals.Add(""); owners.Add(nm);
+                var shader = F(mo, "m_Shader");
+                var shaderName = shader != null ? ((string)F(shader, "m_Name") ?? "") : "";
+                // 材质本体行
+                Add(nm, "m", nm, shaderName, "", 0, 0, 0, 0);
 
                 var saved = F(mo, "m_SavedProperties");
-                // 贴图
                 var texEnvs = F(saved, "m_TexEnvs") as System.Collections.IEnumerable;
                 if (texEnvs != null)
                     foreach (var e in texEnvs)
                     {
-                        var pname = (string)F(e, "first");
+                        var pname = (string)F(e, "first") ?? "";
                         var val = F(e, "second");
                         var tex = F(val, "m_Texture");
-                        var texName = tex != null ? ((string)F(tex, "m_Name") ?? "") : "";
-                        keys.Add(nm); kinds.Add("t"); props.Add(pname ?? ""); texs.Add(texName); vals.Add(""); owners.Add(nm);
+                        var texKey = tex != null ? ((string)F(tex, "m_Name") ?? "") : "";
+                        var sc = F(val, "m_Scale"); var of = F(val, "m_Offset");
+                        Add(nm, "t", pname, texKey, pname,
+                            sc != null ? Convert.ToDouble(F(sc, "x") ?? 1.0) : 1.0,
+                            sc != null ? Convert.ToDouble(F(sc, "y") ?? 1.0) : 1.0,
+                            of != null ? Convert.ToDouble(F(of, "x") ?? 0.0) : 0.0,
+                            of != null ? Convert.ToDouble(F(of, "y") ?? 0.0) : 0.0);
                     }
-                // 浮点
+
                 var floats = F(saved, "m_Floats") as System.Collections.IEnumerable;
                 if (floats != null)
                     foreach (var e in floats)
                     {
-                        var pname = (string)F(e, "first");
+                        var pname = (string)F(e, "first") ?? "";
                         var v = F(e, "second");
-                        keys.Add(nm); kinds.Add("f"); props.Add(pname ?? ""); texs.Add("");
-                        vals.Add(v == null ? "0" : Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture));
-                        owners.Add(nm);
+                        Add(nm, "f", pname, "", pname, v == null ? 0 : Convert.ToDouble(v), 0, 0, 0);
                     }
-                // 颜色
+
                 var cols = F(saved, "m_Colors") as System.Collections.IEnumerable;
                 if (cols != null)
                     foreach (var e in cols)
                     {
-                        var pname = (string)F(e, "first");
+                        var pname = (string)F(e, "first") ?? "";
                         var c = F(e, "second");
-                        var r = c != null ? F(c, "r") : 0; var g = c != null ? F(c, "g") : 0;
-                        var b2 = c != null ? F(c, "b") : 0; var a2 = c != null ? F(c, "a") : 0;
-                        keys.Add(nm); kinds.Add("c"); props.Add(pname ?? ""); texs.Add("");
-                        vals.Add($"{r},{g},{b2},{a2}"); owners.Add(nm);
+                        Add(nm, "c", pname, "", pname,
+                            c != null ? Convert.ToDouble(F(c, "r") ?? 0.0) : 0.0,
+                            c != null ? Convert.ToDouble(F(c, "g") ?? 0.0) : 0.0,
+                            c != null ? Convert.ToDouble(F(c, "b") ?? 0.0) : 0.0,
+                            c != null ? Convert.ToDouble(F(c, "a") ?? 1.0) : 1.0);
                     }
             }
 
             var b = new PinnedTable.Builder("core.statement.materials");
-            b.SetRowCount(keys.Count);
-            b.Text("key", keys.ToArray(), ColumnRole.Key);
-            b.Text("material", owners.ToArray());
-            b.Text("kind", kinds.ToArray(), ColumnRole.Facet);
-            b.Text("property", props.ToArray(), ColumnRole.Label);
-            b.Text("texture", texs.ToArray());
-            b.Text("value", vals.ToArray());
+            b.SetRowCount(Lmat.Count);
+            b.Text("material", Lmat.ToArray(), ColumnRole.Key);
+            b.Text("kind",     Lkind.ToArray(), ColumnRole.Facet);
+            b.Text("name",     Lname.ToArray(), ColumnRole.Label);
+            b.Text("texture",  Ltex.ToArray());
+            b.Text("property", Lprop.ToArray());
+            b.Real("x", Lx.ToArray()); b.Real("y", Ly.ToArray());
+            b.Real("z", Lz.ToArray()); b.Real("w", Lw.ToArray());
             return b.Build();
         }
-
         /// <summary>core.statement.textures —— 贴图元数据</summary>
         public static PinnedTable Textures(string seed)
         {
@@ -547,13 +614,98 @@ namespace Ruri.RipperHook.BlenderBridge
             return b.Build();
         }
 
+        /// <summary>core.statement.morphs —— 从 Mesh 的 m_Shapes 提取形态键</summary>
+        public static PinnedTable Morphs(string seed)
+        {
+            var p = Load(seed);
+            var Lmesh = new List<string>(); var Lname = new List<string>();
+            var Lvert = new List<byte[]>(); var Lpos = new List<byte[]>(); var Lnor = new List<byte[]>(); var Ltan = new List<byte[]>();
+            var Lwt = new List<double>(); var Lfr = new List<long>();
+
+            foreach (var mo in p.MeshObjects)
+            {
+                var meshName = (string)F(mo, "m_Name") ?? "";
+                var shapes = F(mo, "m_Shapes");
+                if (shapes == null) continue;
+                var channels = (F(shapes, "shapes") ?? F(shapes, "m_Shapes") ?? F(shapes, "channels")) as System.Collections.IEnumerable;
+                if (channels == null) continue;
+                foreach (var ch in channels)
+                {
+                    var nm = (string)(F(ch, "name") ?? F(ch, "m_Name")) ?? "shape";
+                    var verts = F(ch, "vertices") ?? F(ch, "m_Vertices") ?? F(ch, "indices");
+                    var frames = F(ch, "frames") ?? F(ch, "m_Frames");
+                    var weights = F(ch, "weights") ?? F(ch, "m_Weights");
+                    var dn = F(ch, "normals") ?? F(ch, "m_Normals");
+                    var dt = F(ch, "tangents") ?? F(ch, "m_Tangents");
+
+                    int fc = 0; if (frames is System.Collections.IEnumerable fe) foreach (var _ in fe) fc++;
+                    var firstFrame = frames is System.Collections.IEnumerable ff ? ff.Cast<object>().FirstOrDefault() : null;
+                    Lmesh.Add(meshName); Lname.Add(nm);
+                    Lvert.Add(PackU32(verts));
+                    Lpos.Add(PackF32(firstFrame ?? F(ch, "vertices")));
+                    Lnor.Add(PackF32(dn));
+                    Ltan.Add(PackF32(dt));
+                    double w = 0; try { w = Convert.ToDouble(F(ch, "weight") ?? 0.0); } catch { }
+                    Lwt.Add(w); Lfr.Add(fc > 0 ? fc : 1);
+                }
+            }
+            var b = new PinnedTable.Builder("core.statement.morphs");
+            b.SetRowCount(Lmesh.Count);
+            b.Text("mesh", Lmesh.ToArray(), ColumnRole.Key);
+            b.Text("name", Lname.ToArray(), ColumnRole.Label);
+            b.Blob("vertices", Lvert.ToArray());
+            b.Blob("delta_positions", Lpos.ToArray());
+            b.Blob("delta_normals", Lnor.ToArray());
+            b.Blob("delta_tangents", Ltan.ToArray());
+            b.Real("weight", Lwt.ToArray());
+            b.Int ("frames", Lfr.ToArray());
+            Console.WriteLine($"[Stmt] morphs {Lmesh.Count} 个形态键");
+            return b.Build();
+        }
+
+        /// <summary>core.bases —— 坐标基：unity / blender / gltf / usd</summary>
+        public static PinnedTable Bases()
+        {
+            var names = new[] { "unity", "blender", "gltf", "usd" };
+            int n = names.Length;
+            var winding = new long[n];
+            var flipv = new long[n];
+            double I(int i, int j) => i == j ? 1.0 : 0.0;
+            var b = new PinnedTable.Builder("core.bases");
+            b.SetRowCount(n);
+            b.Text("basis", names, ColumnRole.Key);
+            b.Int("reverses_winding", winding);
+            b.Int("flip_v", flipv);
+            for (int k = 0; k < 16; k++)
+            {
+                var col = new double[n];
+                for (int r = 0; r < n; r++) col[r] = I(k / 4, k % 4);
+                b.Real($"m{k}", col);
+            }
+            for (int k = 0; k < 16; k++)
+            {
+                var col = new double[n];
+                for (int r = 0; r < n; r++) col[r] = I(k / 4, k % 4);
+                b.Real($"r{k}", col);
+            }
+            for (int k = 0; k < 16; k++)
+            {
+                var col = new double[n];
+                for (int r = 0; r < n; r++) col[r] = I(k / 4, k % 4);
+                b.Real($"a{k}", col);
+            }
+            return b.Build();
+        }
+
         public static PinnedTable Report(string seed)
         {
             var p = Load(seed);
             var b = new PinnedTable.Builder("core.statement.report");
             b.SetRowCount(1);
-            b.Text("summary", new[] { $"seed={seed} bundles={p.BundlePaths.Count} nodes={p.TransformNames.Count} meshes={p.MeshKeys.Count} bones={p.SkeletonBones.Count}" });
-            b.Text("detail", new[] { p.Error });
+            b.Text("seed",   new[] { seed ?? "" }, ColumnRole.Key);
+            b.Text("what",   new[] { "statement" });
+            b.Int ("count",  new long[] { p.MeshObjects.Count });
+            b.Text("detail", new[] { $"bundles={p.BundlePaths.Count} meshes={p.MeshKeys.Count} bones={p.SkeletonBones.Count} {p.Error}" });
             return b.Build();
         }
     }
