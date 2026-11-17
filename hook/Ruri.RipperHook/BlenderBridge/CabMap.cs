@@ -1,0 +1,192 @@
+// CabMap —— bundle 名 → 文件位置 的索引
+// 捷径：直接读我们已生成的 vfs_index.tsv（418,339 条，列：group blc name chunk off len enc bt）
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+namespace Ruri.RipperHook.BlenderBridge
+{
+    public sealed class CabMapHandle : IDisposable
+    {
+        public string Path;
+        public List<CabRow> Rows = new();
+        public List<string> CabNames = new();             // chunk 名 / .ab 名
+        private readonly List<IDisposable> _pins = new();
+
+        public void AddPin(IDisposable d) => _pins.Add(d);
+
+        public void ReleasePins()
+        {
+            foreach (var p in _pins) { try { p.Dispose(); } catch { } }
+            _pins.Clear();
+        }
+
+        public void Dispose() => ReleasePins();
+    }
+
+    public sealed class CabRow
+    {
+        public string Name;      // Data/Bundles/Windows/main/xxx.ab
+        public string Cab;       // chunk 哈希名（或 .ab 名）
+        public long Offset;
+        public long Length;
+        public byte Enc;
+        public byte BlockType;
+    }
+
+    public static class CabMap
+    {
+        /// <summary>
+        /// 从 vfs_index.tsv 构建 cabmap。
+        /// game_root 支持两种：
+        ///   ① 直接指向 vfs_index.tsv
+        ///   ② 指向 StreamingAssets（此时约定索引在 &lt;root&gt;\vfs_index.tsv 或环境变量）
+        /// </summary>
+        public static void Build(string game_root, string out_path)
+        {
+            var tsv = ResolveIndex(game_root);
+            Console.WriteLine($"[CabMap] 读索引 {tsv}");
+
+            var handle = new CabMapHandle { Path = out_path };
+            var cabIndex = new Dictionary<string, int>();
+
+            using (var sr = new StreamReader(tsv, Encoding.UTF8))
+            {
+                string header = sr.ReadLine();          // 跳过表头
+                string line;
+                while ((line = sr.ReadLine()) != null)
+                {
+                    if (line.Length == 0) continue;
+                    var p = line.Split('\t');
+                    if (p.Length < 8) continue;
+
+                    var row = new CabRow
+                    {
+                        Name  = p[2],
+                        Cab   = p[3],
+                        Offset = long.Parse(p[4]),
+                        Length = long.Parse(p[5]),
+                        Enc    = byte.Parse(p[6]),
+                        BlockType = byte.Parse(p[7]),
+                    };
+                    handle.Rows.Add(row);
+
+                    if (!cabIndex.ContainsKey(row.Cab))
+                    {
+                        cabIndex[row.Cab] = handle.CabNames.Count;
+                        handle.CabNames.Add(row.Cab);
+                    }
+                }
+            }
+
+            Console.WriteLine($"[CabMap] {handle.Rows.Count} 行, {handle.CabNames.Count} cab");
+            Save(handle, out_path);
+        }
+
+        private static string ResolveIndex(string root)
+        {
+            if (File.Exists(root)) return root;
+            var candidates = new[]
+            {
+                Path.Combine(root ?? "", "vfs_index.tsv"),
+                Path.Combine(root ?? "", "..", "vfs_index.tsv"),
+                @"F:\ek_dump\vfs_index\vfs_index.tsv",
+            };
+            foreach (var c in candidates)
+                if (File.Exists(c)) return c;
+            throw new FileNotFoundException("找不到 vfs_index.tsv，请把路径传给 BuildCabMap 的 game_root");
+        }
+
+        // ------------------------------------------------------------------
+        // 自定义 cabmap 二进制格式（插件只当不透明文件，格式自由）
+        // ------------------------------------------------------------------
+        private const uint Magic = 0x314D4352;   // "RCM1"
+
+        public static void Save(CabMapHandle h, string path)
+        {
+            using var w = new BinaryWriter(File.Create(path), Encoding.UTF8);
+            w.Write(Magic);
+            w.Write(1u);                          // version
+            w.Write((uint)h.Rows.Count);
+            w.Write((uint)h.CabNames.Count);
+
+            // 字符串表
+            var sb = new MemoryStream();
+            var offsets = new List<(int off, int len)>();
+            foreach (var r in h.Rows)
+            {
+                var b = Encoding.UTF8.GetBytes(r.Name ?? "");
+                offsets.Add(((int)sb.Position, b.Length));
+                sb.Write(b, 0, b.Length);
+            }
+            w.Write((uint)sb.Length);
+            w.Write(sb.ToArray());
+
+            for (int i = 0; i < h.Rows.Count; i++)
+            {
+                var r = h.Rows[i];
+                w.Write(offsets[i].off);
+                w.Write(offsets[i].len);
+                w.Write(r.Offset);
+                w.Write(r.Length);
+                w.Write(r.Enc);
+                w.Write(r.BlockType);
+                w.Write((ushort)0);               // pad
+                w.Write(h.CabNames.IndexOf(r.Cab));   // cab 索引
+            }
+            foreach (var c in h.CabNames)
+            {
+                var b = Encoding.UTF8.GetBytes(c ?? "");
+                w.Write((ushort)b.Length);
+                w.Write(b);
+            }
+        }
+
+        public static CabMapHandle Load(string path)
+        {
+            var h = new CabMapHandle { Path = path };
+            using var r = new BinaryReader(File.OpenRead(path), Encoding.UTF8);
+            if (r.ReadUInt32() != Magic) throw new InvalidDataException("cabmap magic 不符");
+            r.ReadUInt32();                                   // version
+            int rowCount = (int)r.ReadUInt32();
+            int cabCount = (int)r.ReadUInt32();
+            int strBytes = (int)r.ReadUInt32();
+            var strTable = r.ReadBytes(strBytes);
+
+            var rows = new List<CabRow>(rowCount);
+            var cabIdx = new int[rowCount];
+            for (int i = 0; i < rowCount; i++)
+            {
+                int off = r.ReadInt32(), len = r.ReadInt32();
+                var name = Encoding.UTF8.GetString(strTable, off, len);
+                rows.Add(new CabRow
+                {
+                    Name = name,
+                    Offset = r.ReadInt64(),
+                    Length = r.ReadInt64(),
+                    Enc = r.ReadByte(),
+                    BlockType = r.ReadByte(),
+                });
+                r.ReadUInt16();                               // pad
+                cabIdx[i] = r.ReadInt32();
+            }
+            h.Rows = rows;
+
+            for (int i = 0; i < cabCount; i++)
+            {
+                int len = r.ReadUInt16();
+                h.CabNames.Add(Encoding.UTF8.GetString(r.ReadBytes(len)));
+            }
+
+            for (int i = 0; i < h.Rows.Count; i++)
+            {
+                int ci = cabIdx[i];
+                h.Rows[i].Cab = (ci >= 0 && ci < h.CabNames.Count) ? h.CabNames[ci] : "";
+            }
+
+            Console.WriteLine($"[CabMap] loaded {h.Rows.Count} 行, {h.CabNames.Count} cab");
+            return h;
+        }
+    }
+}
