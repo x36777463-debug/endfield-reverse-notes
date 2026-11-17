@@ -118,22 +118,39 @@ namespace Ruri.RipperHook.BlenderBridge
         {
             if (map == null) throw new InvalidOperationException("没有加载 cabmap");
             int n = map.Rows.Count;
-            var names = new string[n];
+            var names   = new string[n];
+            var paths   = new string[n];
             var folders = new string[n];
-            var sizes = new long[n];
+            var cabs    = new string[n];
+            var sources = new string[n];
+            var kinds   = new string[n];
+            var sizes   = new long[n];
+            var shaded  = new long[n];
             for (int i = 0; i < n; i++)
             {
                 var r = map.Rows[i];
-                names[i] = r.Name ?? "";
-                int slash = names[i].LastIndexOf('/');
-                folders[i] = slash > 0 ? names[i].Substring(0, slash) : "";
+                var name = r.Name ?? "";
+                names[i] = name;
+                paths[i] = name;                       // 容器路径（插件按 path 选 cab）
+                int slash = name.LastIndexOf('/');
+                folders[i] = slash > 0 ? name.Substring(0, slash) : "";
+                cabs[i] = r.Cab ?? "";
+                sources[i] = r.Cab ?? "";              // 来源归档名
                 sizes[i] = r.Length;
+                shaded[i] = 0;                         // 0 = 未标色
+                int dot = name.LastIndexOf('.');
+                kinds[i] = dot >= 0 && dot < name.Length - 1 ? name.Substring(dot + 1) : "";
             }
             var b = new PinnedTable.Builder("core.rows", map);
             b.SetRowCount(n);
-            b.Text("name", names, ColumnRole.Label);
-            b.Text("folder", folders, ColumnRole.Group);
-            b.Int("size", sizes, ColumnRole.Detail);
+            b.Text("name",    names,   ColumnRole.Label);
+            b.Text("path",    paths,   ColumnRole.Key);
+            b.Text("folder",  folders, ColumnRole.Group);
+            b.Text("cab",     cabs,    ColumnRole.Detail);
+            b.Text("source",  sources);
+            b.Text("type",    kinds);
+            b.Int ("size",    sizes,   ColumnRole.Detail);
+            b.Int ("shaded",  shaded);
             return b.Build();
         }
 
@@ -151,6 +168,86 @@ namespace Ruri.RipperHook.BlenderBridge
             var b = new PinnedTable.Builder("core.datasets");
             b.SetRowCount(ids.Length);
             b.Text("id", ids, ColumnRole.Key);
+            return b.Build();
+        }
+
+        /// <summary>按列排序给定的行号子集，返回 int32 小端</summary>
+        public static byte[] Order(CabMapHandle map, int[] ids, string column, int direction)
+        {
+            if (map == null || ids == null) return Array.Empty<byte>();
+            var list = ids.ToList();
+            Comparison<int> cmp;
+            if ((column ?? "").Equals("size", StringComparison.OrdinalIgnoreCase))
+                cmp = (a, b) => map.Rows[a].Length.CompareTo(map.Rows[b].Length);
+            else if ((column ?? "").Equals("cab", StringComparison.OrdinalIgnoreCase))
+                cmp = (a, b) => string.Compare(map.Rows[a].Cab, map.Rows[b].Cab, StringComparison.OrdinalIgnoreCase);
+            else if ((column ?? "").Equals("folder", StringComparison.OrdinalIgnoreCase))
+                cmp = (a, b) => string.Compare(map.Rows[a].Name, map.Rows[b].Name, StringComparison.OrdinalIgnoreCase);
+            else
+                cmp = (a, b) => string.Compare(map.Rows[a].Name, map.Rows[b].Name, StringComparison.OrdinalIgnoreCase);
+
+            list.Sort(cmp);
+            if (direction == 2) list.Reverse();          // 2 = 降序
+            var outBytes = new byte[list.Count * 4];
+            Buffer.BlockCopy(list.ToArray(), 0, outBytes, 0, outBytes.Length);
+            return outBytes;
+        }
+
+        /// <summary>某个虚拟文件夹下的直接子文件夹 + 每个的文件数</summary>
+        public static PinnedTable FolderChildren(CabMapHandle map, string folder)
+        {
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            folder = folder ?? "";
+            if (map != null)
+            {
+                for (int i = 0; i < map.Rows.Count; i++)
+                {
+                    var n = map.Rows[i].Name ?? "";
+                    int slash = n.LastIndexOf('/');
+                    if (slash <= 0) continue;
+                    var f = n.Substring(0, slash);
+                    // 只算 folder 的直接子级
+                    if (folder.Length > 0)
+                    {
+                        if (!f.StartsWith(folder, StringComparison.OrdinalIgnoreCase)) continue;
+                        var rest = f.Substring(folder.Length).TrimStart('/');
+                        if (rest.Length == 0) continue;
+                        int s2 = rest.IndexOf('/');
+                        var child = s2 >= 0 ? rest.Substring(0, s2) : rest;
+                        counts[child] = counts.TryGetValue(child, out var c0) ? c0 + 1 : 1;
+                    }
+                    else
+                    {
+                        int s2 = f.IndexOf('/');
+                        var child = s2 >= 0 ? f.Substring(0, s2) : f;
+                        counts[child] = counts.TryGetValue(child, out var c0) ? c0 + 1 : 1;
+                    }
+                }
+            }
+            var names = counts.Keys.ToArray();
+            var nums = names.Select(k => (long)counts[k]).ToArray();
+            var b = new PinnedTable.Builder("core.folders.children", map);
+            b.SetRowCount(names.Length);
+            b.Text("name", names, ColumnRole.Label);
+            b.Int("count", nums, ColumnRole.Detail);
+            return b.Build();
+        }
+
+        public static PinnedTable FolderExists(CabMapHandle map, string folder)
+        {
+            bool exists = false;
+            folder = folder ?? "";
+            if (map != null && folder.Length > 0)
+            {
+                foreach (var r in map.Rows)
+                {
+                    if ((r.Name ?? "").StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase)) { exists = true; break; }
+                }
+            }
+            else exists = map != null;
+            var b = new PinnedTable.Builder("core.folders.exists", map);
+            b.SetRowCount(1);
+            b.Int("exists", new long[] { exists ? 1 : 0 });
             return b.Build();
         }
 
