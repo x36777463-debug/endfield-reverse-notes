@@ -40,22 +40,39 @@ namespace Ruri.RipperHook.BlenderBridge
         public static int[] Search(string handle, string query, string[] rules,
                                    Dictionary<string, HostTable> hostTables)
         {
-            if (hostTables.TryGetValue(handle, out var t))
+            var q = (query ?? "").Trim().ToLowerInvariant();
+
+            // 1) 我们自己发布的 pinned 表
+            if (PinnedTable.Registry.TryGetValue(handle ?? "", out var pt) && pt.SearchRows != null)
             {
-                var hits = new List<int>();
-                q = (query ?? "").ToLowerInvariant();
-                for (int r = 0; r < t.Rows.Length; r++)
+                if (q.Length == 0)
                 {
-                    if (q.Length == 0 || t.Rows[r].Any(v => (v ?? "").ToLowerInvariant().Contains(q)))
-                        hits.Add(r);
+                    var all = new int[pt.SearchRows.Length];
+                    for (int i = 0; i < all.Length; i++) all[i] = i;
+                    return all;
+                }
+                var hits = new List<int>();
+                for (int i = 0; i < pt.SearchRows.Length; i++)
+                {
+                    var v = pt.SearchRows[i] ?? "";
+                    if (v.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) hits.Add(i);
                 }
                 return hits.ToArray();
             }
-            // cabmap 行：暂用 0..N-1
+
+            // 2) 本侧组装的 HostTable
+            if (hostTables.TryGetValue(handle ?? "", out var t))
+            {
+                if (q.Length == 0) return Enumerable.Range(0, t.Rows.Length).ToArray();
+                var hits = new List<int>();
+                for (int r = 0; r < t.Rows.Length; r++)
+                    if (t.Rows[r].Any(v => (v ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0))
+                        hits.Add(r);
+                return hits.ToArray();
+            }
+
             return Array.Empty<int>();
         }
-
-        private static string q;
     }
 
     public sealed class NamedArgs
