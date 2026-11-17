@@ -53,14 +53,17 @@ namespace Ruri.RipperHook.BlenderBridge
             // TODO: 若要支持多游戏解码器，扫描同目录 Modules/*.module
         }
 
-        /// <summary>扁平数组，每 3 个一组：[product, version, engine_version, ...]</summary>
+        /// <summary>扁平数组，每 3 个一组：[product, version, engine_version, ...]
+        /// product 必须和 ReadInstall 返回的 product 字符串完全一致，否则插件报
+        /// "No decoder (plain Unity build)"。</summary>
         public static string[] ListDecoders()
         {
-            // 终末地：product="Arknights Endfield"，engine="Unity"
-            return new[]
-            {
-                "Arknights Endfield", "3.0.0", "2021.3.34f5",
-            };
+            var p = InstallProbe.Last;
+            var product = p?.Product ?? "Endfield";
+            var version = p?.GameVersion ?? "1.6.3";
+            var engine  = p?.EngineVersion ?? "2021.3.34f5";
+            Console.WriteLine($"[Hook] ListDecoders -> {product} {version} ({engine})");
+            return new[] { product, version, engine };
         }
 
         // ==================================================================
@@ -71,19 +74,53 @@ namespace Ruri.RipperHook.BlenderBridge
         /// [data_folder, company, product, game_version, engine_version, engine, is_project]</summary>
         public static string[] ReadInstall(string game_root)
         {
-            Console.WriteLine($"[Hook] ReadInstall({game_root})");
-            var dataFolder = System.IO.Path.Combine(game_root ?? "", "Endfield_Data");
+            var info = InstallProbe.Probe(game_root);
+            Console.WriteLine($"[Hook] ReadInstall({game_root}) -> {info.Product} {info.GameVersion} ({info.EngineVersion})");
             return new[]
             {
-                dataFolder,                 // data_folder
-                "Hypergryph",               // company
-                "Arknights Endfield",       // product
-                "3.0.0",                    // game_version
-                "2021.3.34f5",              // engine_version
-                "Unity",                    // engine
-                "True",                     // is_project
+                info.DataFolder,
+                info.Company,
+                info.Product,
+                info.GameVersion,
+                info.EngineVersion,
+                info.Engine,
+                info.IsProject ? "True" : "False",
             };
         }
+
+        // ==================================================================
+        // 2.5 解码器解析 + 读取选项（插件 ResolveDecoder / SetSourceOptions）
+        // ==================================================================
+
+        /// <summary>这个安装该用哪个解码器；返回 "" 表示纯 Unity 构建、不需要解码器。
+        /// 规则：先按 product 精确匹配，再按引擎族兜底（对应 HookCatalog.Resolve）。</summary>
+        public static string ResolveDecoder(string product, string game_version,
+                                            string engine_version, string engine)
+        {
+            Console.WriteLine($"[Hook] ResolveDecoder(product={product}, ver={game_version}, engine={engine_version}, family={engine})");
+
+            // 终末地：product 就叫 "Endfield"
+            if (!string.IsNullOrEmpty(product) &&
+                (product.Equals("Endfield", StringComparison.OrdinalIgnoreCase) ||
+                 product.IndexOf("Endfield", StringComparison.OrdinalIgnoreCase) >= 0))
+            {
+                var id = InstallProbe.DecoderId(product, string.IsNullOrEmpty(game_version) ? "1.6.3" : game_version);
+                Console.WriteLine($"[Hook]   -> {id}");
+                return id;
+            }
+
+            // 其它 Unity 构建：不需要解码器
+            return "";
+        }
+
+        /// <summary>读取选项（扁平 k,v）。目前只需要记住，供文件源打开时使用。</summary>
+        public static void SetSourceOptions(string[] flat)
+        {
+            _sourceOptions = flat ?? Array.Empty<string>();
+            Console.WriteLine($"[Hook] SetSourceOptions({_sourceOptions.Length / 2} 项)");
+        }
+
+        private static string[] _sourceOptions = Array.Empty<string>();
 
         // ==================================================================
         // 3. 会话初始化
