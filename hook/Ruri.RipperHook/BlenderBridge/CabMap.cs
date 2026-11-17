@@ -86,16 +86,26 @@ namespace Ruri.RipperHook.BlenderBridge
 
         private static string ResolveIndex(string root)
         {
-            if (File.Exists(root)) return root;
-            var candidates = new[]
+            if (!string.IsNullOrEmpty(root) && File.Exists(root)) return root;
+
+            var env = Environment.GetEnvironmentVariable("RURI_VFS_INDEX");
+            var candidates = new System.Collections.Generic.List<string>();
+            if (!string.IsNullOrEmpty(env)) candidates.Add(env);
+            if (!string.IsNullOrEmpty(root))
             {
-                Path.Combine(root ?? "", "vfs_index.tsv"),
-                Path.Combine(root ?? "", "..", "vfs_index.tsv"),
-                @"F:\ek_dump\vfs_index\vfs_index.tsv",
-            };
+                candidates.Add(Path.Combine(root, "vfs_index.tsv"));
+                var sa = Path.Combine(root, "Endfield_Data", "StreamingAssets");
+                candidates.Add(Path.Combine(sa, "vfs_index.tsv"));
+                candidates.Add(Path.Combine(sa, "VFS", "vfs_index.tsv"));
+                candidates.Add(Path.Combine(root, "StreamingAssets", "vfs_index.tsv"));
+            }
+            candidates.Add(@"F:\ek_dump\vfs_index\vfs_index.tsv");
+
             foreach (var c in candidates)
-                if (File.Exists(c)) return c;
-            throw new FileNotFoundException("找不到 vfs_index.tsv，请把路径传给 BuildCabMap 的 game_root");
+                if (File.Exists(c)) { Console.WriteLine($"[CabMap] 使用索引: {c}"); return c; }
+
+            throw new FileNotFoundException(
+                "找不到 vfs_index.tsv。把它放到 <游戏目录>\\Endfield_Data\\StreamingAssets\\ 下，或设环境变量 RURI_VFS_INDEX 指向它。");
         }
 
         // ------------------------------------------------------------------
