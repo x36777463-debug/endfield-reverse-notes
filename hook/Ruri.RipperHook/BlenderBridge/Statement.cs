@@ -31,6 +31,8 @@ namespace Ruri.RipperHook.BlenderBridge
             public List<string> MeshKeys = new();
             public List<object> MeshObjects = new();      // 原始 AnimeStudio Mesh
             public List<string> MeshContainers = new();
+            public List<object> Materials = new();
+            public List<object> Textures = new();
             public List<string> SkeletonBones = new();      // "路径|px,py,pz|qx,qy,qz,qw|sx,sy,sz"
             public bool Loaded;
             public string Error = "";
@@ -109,6 +111,14 @@ namespace Ruri.RipperHook.BlenderBridge
                                     }
                                 }
                                 catch { }
+                            }
+                            else if (cid == ClassIDType.Material)
+                            {
+                                try { p.Materials.Add(new Material(new ObjectReader(sf.reader, sf, info, mgr.Game))); } catch { }
+                            }
+                            else if (cid == ClassIDType.Texture2D)
+                            {
+                                try { p.Textures.Add(new Texture2D(new ObjectReader(sf.reader, sf, info, mgr.Game))); } catch { }
                             }
                             else if (cid == ClassIDType.SkinnedMeshRenderer)
                             {
@@ -445,6 +455,96 @@ namespace Ruri.RipperHook.BlenderBridge
                     if (list.Count > 4000000) break;
                 }
             return list.ToArray();
+        }
+
+        /// <summary>core.statement.materials —— 长格式：每行一个属性</summary>
+        public static PinnedTable Materials(string seed)
+        {
+            var p = Load(seed);
+            var keys = new List<string>();
+            var kinds = new List<string>();
+            var props = new List<string>();
+            var texs = new List<string>();
+            var vals = new List<string>();
+            var owners = new List<string>();
+
+            foreach (var mo in p.Materials)
+            {
+                var nm = (string)F(mo, "m_Name") ?? "material";
+                keys.Add(nm); kinds.Add("m"); props.Add(nm); texs.Add(""); vals.Add(""); owners.Add(nm);
+
+                var saved = F(mo, "m_SavedProperties");
+                // 贴图
+                var texEnvs = F(saved, "m_TexEnvs") as System.Collections.IEnumerable;
+                if (texEnvs != null)
+                    foreach (var e in texEnvs)
+                    {
+                        var pname = (string)F(e, "first");
+                        var val = F(e, "second");
+                        var tex = F(val, "m_Texture");
+                        var texName = tex != null ? ((string)F(tex, "m_Name") ?? "") : "";
+                        keys.Add(nm); kinds.Add("t"); props.Add(pname ?? ""); texs.Add(texName); vals.Add(""); owners.Add(nm);
+                    }
+                // 浮点
+                var floats = F(saved, "m_Floats") as System.Collections.IEnumerable;
+                if (floats != null)
+                    foreach (var e in floats)
+                    {
+                        var pname = (string)F(e, "first");
+                        var v = F(e, "second");
+                        keys.Add(nm); kinds.Add("f"); props.Add(pname ?? ""); texs.Add("");
+                        vals.Add(v == null ? "0" : Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture));
+                        owners.Add(nm);
+                    }
+                // 颜色
+                var cols = F(saved, "m_Colors") as System.Collections.IEnumerable;
+                if (cols != null)
+                    foreach (var e in cols)
+                    {
+                        var pname = (string)F(e, "first");
+                        var c = F(e, "second");
+                        var r = c != null ? F(c, "r") : 0; var g = c != null ? F(c, "g") : 0;
+                        var b2 = c != null ? F(c, "b") : 0; var a2 = c != null ? F(c, "a") : 0;
+                        keys.Add(nm); kinds.Add("c"); props.Add(pname ?? ""); texs.Add("");
+                        vals.Add($"{r},{g},{b2},{a2}"); owners.Add(nm);
+                    }
+            }
+
+            var b = new PinnedTable.Builder("core.statement.materials");
+            b.SetRowCount(keys.Count);
+            b.Text("key", keys.ToArray(), ColumnRole.Key);
+            b.Text("material", owners.ToArray());
+            b.Text("kind", kinds.ToArray(), ColumnRole.Facet);
+            b.Text("property", props.ToArray(), ColumnRole.Label);
+            b.Text("texture", texs.ToArray());
+            b.Text("value", vals.ToArray());
+            return b.Build();
+        }
+
+        /// <summary>core.statement.textures —— 贴图元数据</summary>
+        public static PinnedTable Textures(string seed)
+        {
+            var p = Load(seed);
+            int n = p.Textures.Count;
+            var keys = new string[n]; var names = new string[n];
+            var widths = new long[n]; var heights = new long[n];
+            var formats = new string[n];
+            for (int i = 0; i < n; i++)
+            {
+                var tx = p.Textures[i];
+                var nm = (string)F(tx, "m_Name") ?? ("tex_" + i);
+                keys[i] = nm; names[i] = nm;
+                try { widths[i] = Convert.ToInt64(F(tx, "m_Width") ?? 0L); } catch { }
+                try { heights[i] = Convert.ToInt64(F(tx, "m_Height") ?? 0L); } catch { }
+                formats[i] = Convert.ToString(F(tx, "m_TextureFormat") ?? "");
+            }
+            var b = new PinnedTable.Builder("core.statement.textures");
+            b.SetRowCount(n);
+            b.Text("key", keys, ColumnRole.Key);
+            b.Text("name", names, ColumnRole.Label);
+            b.Text("format", formats, ColumnRole.Facet);
+            b.Int ("width", widths); b.Int ("height", heights);
+            return b.Build();
         }
 
         public static PinnedTable Report(string seed)
