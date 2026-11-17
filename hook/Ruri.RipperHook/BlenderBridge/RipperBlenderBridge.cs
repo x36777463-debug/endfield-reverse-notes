@@ -95,7 +95,7 @@ namespace Ruri.RipperHook.BlenderBridge
                 info.GameVersion,
                 info.EngineVersion,
                 info.Engine,
-                info.IsProject ? "True" : "False",
+                info.IsProject ? "1" : "0",
             };
         }
 
