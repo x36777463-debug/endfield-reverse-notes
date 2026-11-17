@@ -32,7 +32,8 @@ namespace Ruri.RipperHook.BlenderBridge
                 files++;
                 try
                 {
-                    using var sr = new StreamReader(path, Encoding.UTF8);
+                    using var _fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    using var sr = new StreamReader(_fs, Encoding.UTF8);
                     string line;
                     while ((line = sr.ReadLine()) != null)
                     {
@@ -50,7 +51,7 @@ namespace Ruri.RipperHook.BlenderBridge
                         else _types[key] = types;
                     }
                 }
-                catch { }
+                catch (Exception ex) { Console.WriteLine($"[Index] 读 {Path.GetFileName(path)} 失败: {ex.GetType().Name}"); }
             }
             Console.WriteLine($"[BundleType] 读入 {files} 个索引文件, {_types.Count} 个 bundle 的类型");
         }
