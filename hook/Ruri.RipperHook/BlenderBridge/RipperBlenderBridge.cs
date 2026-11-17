@@ -319,8 +319,8 @@ namespace Ruri.RipperHook.BlenderBridge
                 }
                 // TODO: 其它 blob 数据集
                 case "core.statement.texture":
+                    return Statement.TexturePng(args.GetString("seed"), args.GetString("texture"), args.GetString("container"));
                 case "core.statement.audioclip":
-                    Console.WriteLine($"[Hook] {dataset_id} 暂无像素/音频数据，返回空");
                     return Array.Empty<byte>();
                 default:
                     Console.WriteLine($"[Hook] !! 未实现 blob: {dataset_id}");
