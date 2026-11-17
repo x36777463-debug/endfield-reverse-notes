@@ -652,115 +652,126 @@ namespace Ruri.RipperHook.BlenderBridge
             b.Real("z", Lz.ToArray()); b.Real("w", Lw.ToArray());
             return b.Build();
         }
-        /// <summary>core.statement.textures —— 贴图元数据</summary>
+        /// <summary>core.statement.textures</summary>
         public static PinnedTable Textures(string seed)
         {
             var p = Load(seed);
             int n = p.Textures.Count;
-            var keys = new string[n]; var names = new string[n];
-            var widths = new long[n]; var heights = new long[n];
-            var formats = new string[n];
+            var tex = new string[n]; var name = new string[n];
+            var srgb = new long[n]; var wrapU = new string[n]; var wrapV = new string[n];
+            var filt = new string[n]; var cont = new string[n]; var fmt = new string[n];
+            var bytes = new long[n]; var w = new long[n]; var h = new long[n];
             for (int i = 0; i < n; i++)
             {
                 var tx = p.Textures[i];
                 var nm = (string)F(tx, "m_Name") ?? ("tex_" + i);
-                keys[i] = nm; names[i] = nm;
-                try { widths[i] = Convert.ToInt64(F(tx, "m_Width") ?? 0L); } catch { }
-                try { heights[i] = Convert.ToInt64(F(tx, "m_Height") ?? 0L); } catch { }
-                formats[i] = Convert.ToString(F(tx, "m_TextureFormat") ?? "");
+                tex[i] = nm; name[i] = nm; srgb[i] = 1;
+                wrapU[i] = "repeat"; wrapV[i] = "repeat"; filt[i] = "trilinear";
+                cont[i] = "";
+                fmt[i] = Convert.ToString(F(tx, "m_TextureFormat") ?? "");
+                try { w[i] = Convert.ToInt64(F(tx, "m_Width") ?? 0L); } catch { }
+                try { h[i] = Convert.ToInt64(F(tx, "m_Height") ?? 0L); } catch { }
+                // 压缩数据长度
+                try {
+                    var data = F(tx, "image_data") ?? F(tx, "m_ImageData") ?? F(tx, "m_TextureData");
+                    if (data is byte[] ba) bytes[i] = ba.Length;
+                    else if (data is System.Collections.IEnumerable en) { long c = 0; foreach (var _ in en) c++; bytes[i] = c; }
+                } catch { }
             }
             var b = new PinnedTable.Builder("core.statement.textures");
             b.SetRowCount(n);
-            b.Text("key", keys, ColumnRole.Key);
-            b.Text("name", names, ColumnRole.Label);
-            b.Text("format", formats, ColumnRole.Facet);
-            b.Int ("width", widths); b.Int ("height", heights);
+            b.Text("texture", tex, ColumnRole.Key);
+            b.Text("name", name, ColumnRole.Label);
+            b.Int ("srgb", srgb);
+            b.Text("wrap_u", wrapU); b.Text("wrap_v", wrapV);
+            b.Text("filter", filt);
+            b.Text("container", cont);
+            b.Text("format", fmt, ColumnRole.Facet);
+            b.Int ("bytes", bytes);
+            b.Int ("width", w); b.Int ("height", h);
+            Console.WriteLine($"[Stmt] textures {n} 张");
             return b.Build();
         }
-
-        /// <summary>core.statement.morphs —— 从 Mesh 的 m_Shapes 提取形态键</summary>
         public static PinnedTable Morphs(string seed)
         {
             var p = Load(seed);
-            var Lmesh = new List<string>(); var Lname = new List<string>();
-            var Lvert = new List<byte[]>(); var Lpos = new List<byte[]>(); var Lnor = new List<byte[]>(); var Ltan = new List<byte[]>();
-            var Lwt = new List<double>(); var Lfr = new List<long>();
-
+            var Lm=new List<string>(); var Ln=new List<string>(); var Lv=new List<byte[]>();
+            var Lp=new List<byte[]>(); var Lno=new List<byte[]>(); var Lt=new List<byte[]>();
+            var Lw=new List<double>(); var Lf=new List<long>();
             foreach (var mo in p.MeshObjects)
             {
-                var meshName = (string)F(mo, "m_Name") ?? "";
-                var shapes = F(mo, "m_Shapes");
-                if (shapes == null) continue;
-                var channels = (F(shapes, "shapes") ?? F(shapes, "m_Shapes") ?? F(shapes, "channels")) as System.Collections.IEnumerable;
-                if (channels == null) continue;
-                foreach (var ch in channels)
-                {
-                    var nm = (string)(F(ch, "name") ?? F(ch, "m_Name")) ?? "shape";
-                    var verts = F(ch, "vertices") ?? F(ch, "m_Vertices") ?? F(ch, "indices");
-                    var frames = F(ch, "frames") ?? F(ch, "m_Frames");
-                    var weights = F(ch, "weights") ?? F(ch, "m_Weights");
-                    var dn = F(ch, "normals") ?? F(ch, "m_Normals");
-                    var dt = F(ch, "tangents") ?? F(ch, "m_Tangents");
-
-                    int fc = 0; if (frames is System.Collections.IEnumerable fe) foreach (var _ in fe) fc++;
-                    var firstFrame = frames is System.Collections.IEnumerable ff ? ff.Cast<object>().FirstOrDefault() : null;
-                    Lmesh.Add(meshName); Lname.Add(nm);
-                    Lvert.Add(PackU32(verts));
-                    Lpos.Add(PackF32(firstFrame ?? F(ch, "vertices")));
-                    Lnor.Add(PackF32(dn));
-                    Ltan.Add(PackF32(dt));
-                    double w = 0; try { w = Convert.ToDouble(F(ch, "weight") ?? 0.0); } catch { }
-                    Lwt.Add(w); Lfr.Add(fc > 0 ? fc : 1);
+                var meshName=(string)F(mo,"m_Name")??"";
+                var shapes=F(mo,"m_Shapes"); if(shapes==null) continue;
+                var ch=(F(shapes,"shapes")??F(shapes,"m_Shapes")??F(shapes,"channels")) as System.Collections.IEnumerable;
+                if(ch==null) continue;
+                foreach(var c in ch){
+                    var nm=(string)(F(c,"name")??F(c,"m_Name"))??"shape";
+                    var verts=F(c,"vertices")??F(c,"m_Vertices")??F(c,"indices");
+                    var frames=F(c,"frames")??F(c,"m_Frames");
+                    int fc=0; object firstFrame=null;
+                    if(frames is System.Collections.IEnumerable fe){ foreach(var x in fe){ if(fc==0) firstFrame=x; fc++; } }
+                    Lm.Add(meshName); Ln.Add(nm);
+                    Lv.Add(PackU32(verts)); Lp.Add(PackF32(firstFrame));
+                    Lno.Add(PackF32(F(c,"normals")??F(c,"m_Normals")));
+                    Lt.Add(PackF32(F(c,"tangents")??F(c,"m_Tangents")));
+                    double w=0; try{w=Convert.ToDouble(F(c,"weight")??0.0);}catch{}
+                    Lw.Add(w); Lf.Add(fc>0?fc:1);
                 }
             }
-            var b = new PinnedTable.Builder("core.statement.morphs");
-            b.SetRowCount(Lmesh.Count);
-            b.Text("mesh", Lmesh.ToArray(), ColumnRole.Key);
-            b.Text("name", Lname.ToArray(), ColumnRole.Label);
-            b.Blob("vertices", Lvert.ToArray());
-            b.Blob("delta_positions", Lpos.ToArray());
-            b.Blob("delta_normals", Lnor.ToArray());
-            b.Blob("delta_tangents", Ltan.ToArray());
-            b.Real("weight", Lwt.ToArray());
-            b.Int ("frames", Lfr.ToArray());
-            Console.WriteLine($"[Stmt] morphs {Lmesh.Count} 个形态键");
+            var b=new PinnedTable.Builder("core.statement.morphs");
+            b.SetRowCount(Lm.Count);
+            b.Text("mesh",Lm.ToArray(),ColumnRole.Key);
+            b.Text("name",Ln.ToArray(),ColumnRole.Label);
+            b.Blob("vertices",Lv.ToArray()); b.Blob("delta_positions",Lp.ToArray());
+            b.Blob("delta_normals",Lno.ToArray()); b.Blob("delta_tangents",Lt.ToArray());
+            b.Real("weight",Lw.ToArray()); b.Int("frames",Lf.ToArray());
+            Console.WriteLine($"[Stmt] morphs {Lm.Count}");
             return b.Build();
         }
 
-        /// <summary>core.bases —— 坐标基：unity / blender / gltf / usd</summary>
+        /// <summary>core.statement.texture —— 单张贴图的 PNG 字节</summary>
+        public static byte[] TexturePng(string seed, string key, string container)
+        {
+            var p = Load(seed);
+            var tx = p.Textures.FirstOrDefault(x => string.Equals((string)F(x, "m_Name"), key, StringComparison.OrdinalIgnoreCase));
+            if (tx == null)
+            {
+                // 退化：按名字包含匹配
+                tx = p.Textures.FirstOrDefault(x => ((string)F(x, "m_Name") ?? "").IndexOf(key ?? "", StringComparison.OrdinalIgnoreCase) >= 0);
+            }
+            if (tx == null) { Console.WriteLine($"[Tex] 找不到 {key}"); return Array.Empty<byte>(); }
+            int w = 0, h = 0;
+            try { w = Convert.ToInt32(F(tx, "m_Width")); } catch { }
+            try { h = Convert.ToInt32(F(tx, "m_Height")); } catch { }
+            var fmt = Convert.ToString(F(tx, "m_TextureFormat")) ?? "";
+            var data = TextureDecoderBridge.ImageBytes(tx);
+            if (data == null || data.Length == 0)
+            {
+                Console.WriteLine($"[Tex] {key} 取不到压缩数据 (fmt={fmt} {w}x{h})");
+                return Array.Empty<byte>();
+            }
+            var rgba = TextureDecoderBridge.Decode(fmt, data, w, h);
+            if (rgba == null) { Console.WriteLine($"[Tex] {key} 解码失败 fmt={fmt}"); return Array.Empty<byte>(); }
+            var png = TextureDecoderBridge.ToPng(rgba, w, h);
+            if (png != null) Console.WriteLine($"[Tex] {key} {w}x{h} {fmt} → PNG {png.Length} 字节");
+            return png ?? Array.Empty<byte>();
+        }
+
         public static PinnedTable Bases()
         {
             var names = new[] { "unity", "blender", "gltf", "usd" };
             int n = names.Length;
-            var winding = new long[n];
-            var flipv = new long[n];
-            double I(int i, int j) => i == j ? 1.0 : 0.0;
-            var b = new PinnedTable.Builder("core.bases");
+            var z = new long[n];
+            double I(int i,int j)=> i==j?1.0:0.0;
+            var b=new PinnedTable.Builder("core.bases");
             b.SetRowCount(n);
-            b.Text("basis", names, ColumnRole.Key);
-            b.Int("reverses_winding", winding);
-            b.Int("flip_v", flipv);
-            for (int k = 0; k < 16; k++)
-            {
-                var col = new double[n];
-                for (int r = 0; r < n; r++) col[r] = I(k / 4, k % 4);
-                b.Real($"m{k}", col);
-            }
-            for (int k = 0; k < 16; k++)
-            {
-                var col = new double[n];
-                for (int r = 0; r < n; r++) col[r] = I(k / 4, k % 4);
-                b.Real($"r{k}", col);
-            }
-            for (int k = 0; k < 16; k++)
-            {
-                var col = new double[n];
-                for (int r = 0; r < n; r++) col[r] = I(k / 4, k % 4);
-                b.Real($"a{k}", col);
-            }
+            b.Text("basis",names,ColumnRole.Key);
+            b.Int("reverses_winding",z); b.Int("flip_v",z);
+            for(int k=0;k<16;k++){ var c=new double[n]; for(int r=0;r<n;r++) c[r]=I(k/4,k%4); b.Real($"m{k}",c); }
+            for(int k=0;k<16;k++){ var c=new double[n]; for(int r=0;r<n;r++) c[r]=I(k/4,k%4); b.Real($"r{k}",c); }
+            for(int k=0;k<16;k++){ var c=new double[n]; for(int r=0;r<n;r++) c[r]=I(k/4,k%4); b.Real($"a{k}",c); }
             return b.Build();
         }
-
         public static PinnedTable Report(string seed)
         {
             var p = Load(seed);
