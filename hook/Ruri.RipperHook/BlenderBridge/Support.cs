@@ -143,8 +143,9 @@ namespace Ruri.RipperHook.BlenderBridge
                 shaded[i] = 0;                         // 0 = 未标色
                 int dot = name.LastIndexOf('.');
                 kinds[i] = dot >= 0 && dot < name.Length - 1 ? name.Substring(dot + 1) : "";
-                conts[i] = r.Cab ?? "";                 // 容器名（插件用于定位归档）
-                tnames[i] = kinds[i];                    // 资产类型名（未解析时用扩展名）
+                conts[i] = name;                        // 容器 = bundle 路径（插件按前缀匹配锚点）
+                var realTypes = BundleTypeIndex.Lookup(name);
+                tnames[i] = realTypes.Length > 0 ? realTypes : kinds[i];
                 deps[i] = 0;
             }
             var b = new PinnedTable.Builder("core.rows", map);
