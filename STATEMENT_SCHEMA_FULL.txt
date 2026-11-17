@@ -1,0 +1,91 @@
+==============================================================================
+core.statement.* 全部表结构（从 statement.py 自动提取）
+==============================================================================
+
+core.statement.animators
+  builder: Animator
+  11 列: path, controller, avatar, enabled, root_motion, update_mode, culling_mode, keep_controller_state, path_ordinal, avatar_kind, human_scale
+
+core.statement.audioclips
+  builder: AudioClip
+  10 列: audioclip, name, cab, channels, frequency, samples, duration, serialized_length, format, bytes
+
+core.statement.avatars
+  builder: cell
+  0 列: 
+
+core.statement.cinemachine
+  builder: CinemachineComponent
+  3 列: path, class, record
+
+core.statement.colliders
+  builder: Collider
+  17 列: node, kind, trigger, enabled, layer, center_x, center_y, center_z, size_x, size_y, size_z, radius, height, axis, convex, mesh, material
+
+core.statement.controllers
+  builder: Controller
+  4 列: controller, name, cab, record
+
+core.statement.materials
+  builder: AudioClip
+  10 列: audioclip, name, cab, channels, frequency, samples, duration, serialized_length, format, bytes
+
+core.statement.meshes
+  builder: cell
+  0 列: 
+
+core.statement.morphs
+  builder: Collider
+  17 列: node, kind, trigger, enabled, layer, center_x, center_y, center_z, size_x, size_y, size_z, radius, height, axis, convex, mesh, material
+
+core.statement.nodes
+  builder: Node
+  54 列: node, parent, name, path, kind, active, active_self, component_enabled, mesh, skeleton, materials, anchor, px, py, pz, qx, qy, qz, qw, sx, sy, sz, light_kind, light_r, light_g, light_b, light_intensity, light_range, light_reach, light_angle, light_inner_angle, light_width, light_height, light_shadows, light_shadow_resolution, light_volume, light_specular, light_fade, light_parameters, ortho, fov, near, far, ortho_size, tag, cast_shadows, main_light_shadows, two_sided_shadows, object_parameter_names, object_parameters, collection, layer, avatar, source_object
+
+core.statement.report
+  builder: Report
+  4 列: seed, what, count, detail
+
+core.statement.roots
+  builder: Root
+  14 列: seed, node, label, kind, px, py, pz, qx, qy, qz, qw, sx, sy, sz
+
+core.statement.scene_lighting
+  builder: loads
+  0 列: 
+
+core.statement.scripts
+  builder: Script
+  6 列: archive, kind, key, path, class, record
+
+core.statement.skeletons
+  builder: _avatars
+  0 列: 
+
+core.statement.textures
+  builder: AudioClip
+  10 列: audioclip, name, cab, channels, frequency, samples, duration, serialized_length, format, bytes
+
+core.statement.timelines
+  builder: Timeline
+  5 列: timeline, name, director, cab, record
+
+==============================================================================
+所有 class 及其列（含未被 _rows 直接引用的）
+==============================================================================
+  Animator (11): path, controller, avatar, enabled, root_motion, update_mode, culling_mode, keep_controller_state, path_ordinal, avatar_kind, human_scale
+  AudioClip (10): audioclip, name, cab, channels, frequency, samples, duration, serialized_length, format, bytes
+  Bone (16): bone, parent, name, path, identity, px, py, pz, qx, qy, qz, qw, sx, sy, sz, humanoid
+  CinemachineComponent (3): path, class, record
+  Clip (5): clip, name, cab, meta, curves
+  Collider (17): node, kind, trigger, enabled, layer, center_x, center_y, center_z, size_x, size_y, size_z, radius, height, axis, convex, mesh, material
+  Controller (4): controller, name, cab, record
+  Mesh (16): key, name, positions, normals, tangents, colors, indices, sections, bones, bindposes, skeleton, lod, baked, uvSets, uv, skin
+  Morph (8): mesh, name, vertices, delta_positions, delta_normals, delta_tangents, weight, frames
+  Node (54): node, parent, name, path, kind, active, active_self, component_enabled, mesh, skeleton, materials, anchor, px, py, pz, qx, qy, qz, qw, sx, sy, sz, light_kind, light_r, light_g, light_b, light_intensity, light_range, light_reach, light_angle, light_inner_angle, light_width, light_height, light_shadows, light_shadow_resolution, light_volume, light_specular, light_fade, light_parameters, ortho, fov, near, far, ortho_size, tag, cast_shadows, main_light_shadows, two_sided_shadows, object_parameter_names, object_parameters, collection, layer, avatar, source_object
+  Report (4): seed, what, count, detail
+  Root (14): seed, node, label, kind, px, py, pz, qx, qy, qz, qw, sx, sy, sz
+  Script (6): archive, kind, key, path, class, record
+  Statement (10): skeleton, material, kind, name, texture, x, y, z, w, property
+  Texture (9): texture, name, srgb, wrap_u, wrap_v, filter, container, format, bytes
+  Timeline (5): timeline, name, director, cab, record
