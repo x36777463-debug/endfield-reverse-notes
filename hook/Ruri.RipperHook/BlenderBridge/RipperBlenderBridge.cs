@@ -271,11 +271,14 @@ namespace Ruri.RipperHook.BlenderBridge
                 case "core.datasets": return Datasets.DatasetList();
                 case "core.folders.children": return Datasets.FolderChildren(map, args.GetString("folder"));
                 case "core.folders.exists":   return Datasets.FolderExists(map, args.GetString("folder"));
+                case "core.folders.of":       return Datasets.FolderOf(map, args.GetInt("row"), args.GetString("query"), args.GetString("folder"));
+                case "core.select":           return Datasets.Select(map, args.GetString("query"));
                 // TODO: core.folders.children / files / exists / of
                 // TODO: core.select / core.deps / core.shaders / core.shaders.all
                 // TODO: endfield.*
                 default:
-                    throw new NotSupportedException($"dataset not implemented: {dataset_id}");
+                    Console.WriteLine($"[Hook] !! 未实现的数据集: {dataset_id} —— 返回空表");
+                    return new PinnedTable.Builder("empty." + dataset_id).Build();
             }
         }
 
@@ -295,7 +298,8 @@ namespace Ruri.RipperHook.BlenderBridge
                 }
                 // TODO: 其它 blob 数据集
                 default:
-                    throw new NotSupportedException($"blob dataset not implemented: {dataset_id}");
+                    Console.WriteLine($"[Hook] !! 未实现的 blob 数据集: {dataset_id} —— 返回空");
+                    return Array.Empty<byte>();
             }
         }
 
