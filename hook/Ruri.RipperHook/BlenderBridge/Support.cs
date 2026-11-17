@@ -124,8 +124,11 @@ namespace Ruri.RipperHook.BlenderBridge
             var cabs    = new string[n];
             var sources = new string[n];
             var kinds   = new string[n];
+            var conts   = new string[n];
+            var tnames  = new string[n];
             var sizes   = new long[n];
             var shaded  = new long[n];
+            var deps    = new long[n];
             for (int i = 0; i < n; i++)
             {
                 var r = map.Rows[i];
@@ -140,6 +143,9 @@ namespace Ruri.RipperHook.BlenderBridge
                 shaded[i] = 0;                         // 0 = 未标色
                 int dot = name.LastIndexOf('.');
                 kinds[i] = dot >= 0 && dot < name.Length - 1 ? name.Substring(dot + 1) : "";
+                conts[i] = r.Cab ?? "";                 // 容器名（插件用于定位归档）
+                tnames[i] = kinds[i];                    // 资产类型名（未解析时用扩展名）
+                deps[i] = 0;
             }
             var b = new PinnedTable.Builder("core.rows", map);
             b.SetRowCount(n);
@@ -149,6 +155,9 @@ namespace Ruri.RipperHook.BlenderBridge
             b.Text("cab",     cabs,    ColumnRole.Detail);
             b.Text("source",  sources);
             b.Text("type",    kinds);
+            b.Text("container",  conts);
+            b.Text("type_names", tnames);
+            b.Int ("deps",    deps);
             b.Int ("size",    sizes,   ColumnRole.Detail);
             b.Int ("shaded",  shaded);
             return b.Build();
