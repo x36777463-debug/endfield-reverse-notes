@@ -33,6 +33,7 @@ namespace Ruri.RipperHook.BlenderBridge
             public List<string> MeshContainers = new();
             public List<object> Materials = new();
             public List<object> Textures = new();
+            public Dictionary<long,string> NamesById = new();   // PathID -> 对象名
             public List<string> SkeletonBones = new();      // "路径|px,py,pz|qx,qy,qz,qw|sx,sy,sz"
             public bool Loaded;
             public string Error = "";
@@ -83,6 +84,17 @@ namespace Ruri.RipperHook.BlenderBridge
                         foreach (var info in sf.m_Objects)
                         {
                             var cid = (ClassIDType)info.classID;
+                            // 先记录 PathID -> 名字（供 PPtr 解引用）
+                            try
+                            {
+                                if (cid == ClassIDType.Shader)
+                                {
+                                    var sh = new Shader(new ObjectReader(sf.reader, sf, info, mgr.Game));
+                                    var sn = (string)F(sh, "m_Name");
+                                    if (!string.IsNullOrEmpty(sn)) p.NamesById[info.m_PathID] = sn;
+                                }
+                            }
+                            catch { }
                             if (cid == ClassIDType.Transform || cid == ClassIDType.RectTransform)
                             {
                                 try
@@ -114,11 +126,21 @@ namespace Ruri.RipperHook.BlenderBridge
                             }
                             else if (cid == ClassIDType.Material)
                             {
-                                try { p.Materials.Add(new Material(new ObjectReader(sf.reader, sf, info, mgr.Game))); } catch { }
+                                try {
+                                    var mm = new Material(new ObjectReader(sf.reader, sf, info, mgr.Game));
+                                    p.Materials.Add(mm);
+                                    var mn2 = (string)F(mm, "m_Name");
+                                    if (!string.IsNullOrEmpty(mn2)) p.NamesById[info.m_PathID] = mn2;
+                                } catch { }
                             }
                             else if (cid == ClassIDType.Texture2D)
                             {
-                                try { p.Textures.Add(new Texture2D(new ObjectReader(sf.reader, sf, info, mgr.Game))); } catch { }
+                                try {
+                                    var tx = new Texture2D(new ObjectReader(sf.reader, sf, info, mgr.Game));
+                                    p.Textures.Add(tx);
+                                    var tn2 = (string)F(tx, "m_Name");
+                                    if (!string.IsNullOrEmpty(tn2)) p.NamesById[info.m_PathID] = tn2;
+                                } catch { }
                             }
                             else if (cid == ClassIDType.SkinnedMeshRenderer)
                             {
@@ -414,6 +436,25 @@ namespace Ruri.RipperHook.BlenderBridge
             return l.ToArray();
         }
         /// <summary>把 Matrix4x4[] 打成 float32[]（每矩阵 16 个）</summary>
+        /// <summary>把 PPtr 解引用成对象名（PathID → 名字）</summary>
+        private static string ResolvePtr(Parsed p, object pptr)
+        {
+            if (pptr == null) return "";
+            try
+            {
+                var pid = F(pptr, "m_PathID");
+                if (pid != null)
+                {
+                    long v = Convert.ToInt64(pid);
+                    if (p.NamesById.TryGetValue(v, out var n)) return n;
+                }
+                var direct = F(pptr, "m_Name") as string;
+                if (!string.IsNullOrEmpty(direct)) return direct;
+            }
+            catch { }
+            return "";
+        }
+
         private static byte[] PackMatrices(object seq)
         {
             var l = new List<byte>();
@@ -556,7 +597,7 @@ namespace Ruri.RipperHook.BlenderBridge
             {
                 var nm = (string)F(mo, "m_Name") ?? "material";
                 var shader = F(mo, "m_Shader");
-                var shaderName = shader != null ? ((string)F(shader, "m_Name") ?? "") : "";
+                var shaderName = ResolvePtr(p, shader);
                 // 材质本体行
                 Add(nm, "m", nm, shaderName, "", 0, 0, 0, 0);
 
@@ -565,10 +606,10 @@ namespace Ruri.RipperHook.BlenderBridge
                 if (texEnvs != null)
                     foreach (var e in texEnvs)
                     {
-                        var pname = (string)F(e, "first") ?? "";
-                        var val = F(e, "second");
+                        var pname = (string)(F(e, "Key") ?? F(e, "first")) ?? "";
+                        var val = F(e, "Value") ?? F(e, "second");
                         var tex = F(val, "m_Texture");
-                        var texKey = tex != null ? ((string)F(tex, "m_Name") ?? "") : "";
+                        var texKey = ResolvePtr(p, tex);
                         var sc = F(val, "m_Scale"); var of = F(val, "m_Offset");
                         Add(nm, "t", pname, texKey, pname,
                             sc != null ? Convert.ToDouble(F(sc, "x") ?? 1.0) : 1.0,
@@ -581,7 +622,7 @@ namespace Ruri.RipperHook.BlenderBridge
                 if (floats != null)
                     foreach (var e in floats)
                     {
-                        var pname = (string)F(e, "first") ?? "";
+                        var pname = (string)(F(e, "Key") ?? F(e, "first")) ?? "";
                         var v = F(e, "second");
                         Add(nm, "f", pname, "", pname, v == null ? 0 : Convert.ToDouble(v), 0, 0, 0);
                     }
@@ -590,7 +631,7 @@ namespace Ruri.RipperHook.BlenderBridge
                 if (cols != null)
                     foreach (var e in cols)
                     {
-                        var pname = (string)F(e, "first") ?? "";
+                        var pname = (string)(F(e, "Key") ?? F(e, "first")) ?? "";
                         var c = F(e, "second");
                         Add(nm, "c", pname, "", pname,
                             c != null ? Convert.ToDouble(F(c, "r") ?? 0.0) : 0.0,
