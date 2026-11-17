@@ -11,6 +11,21 @@ namespace Ruri.RipperHook.BlenderBridge
     {
         public PinnedTable PackedRows;
         public PinnedTable PackedFacets;
+        public string Summary = "";
+        public int    Matched;
+        public int    FirstLine = -1;
+        private string[] _keys = Array.Empty<string>();
+
+        /// <summary>某个 key 现在被画在哪一行，-1 表示不在视图里</summary>
+        public int IndexOfKey(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return -1;
+            for (int i = 0; i < _keys.Length; i++)
+                if (string.Equals(_keys[i], key, StringComparison.OrdinalIgnoreCase)) return i;
+            return -1;
+        }
+
+        internal void SetKeys(string[] keys) => _keys = keys ?? Array.Empty<string>();
 
         public void Dispose()
         {
@@ -60,7 +75,7 @@ namespace Ruri.RipperHook.BlenderBridge
                         if ((snap[r][c] ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) hit = true;
                     if (!hit) continue;
                 }
-                if (facetIdx >= 0 && !string.IsNullOrEmpty(facet) && facet != "__all__")
+                if (facetIdx >= 0 && !IsEvery(facet))
                 {
                     if (!string.Equals(snap[r][facetIdx], facet, StringComparison.OrdinalIgnoreCase)) continue;
                 }
@@ -91,6 +106,15 @@ namespace Ruri.RipperHook.BlenderBridge
                 b.Text(src.Names[c], vals, (ColumnRole)src.Roles[c], src.Titles[c]);
             }
             view.PackedRows = b.Build();
+            view.Matched = keep.Count;
+            view.Summary = n == keep.Count
+                ? $"{n} rows"
+                : $"{n} of {keep.Count} rows shown";
+            view.FirstLine = n > 0 ? 0 : -1;
+            var keys = new string[n];
+            if (keyIdx >= 0 && keyIdx < cols)
+                for (int i = 0; i < n; i++) keys[i] = snap[keep[i]][keyIdx] ?? "";
+            view.SetKeys(keys);
 
             // ---- 分面计数 ----
             if (facetIdx >= 0)
@@ -114,6 +138,9 @@ namespace Ruri.RipperHook.BlenderBridge
             Console.WriteLine($"[View] {src.Name}: {keep.Count} 命中 → 输出 {n} 行");
             return view;
         }
+
+        internal static bool IsEvery(string facet)
+            => string.IsNullOrEmpty(facet) || facet == "*" || facet == "__all__";
 
         private static int IndexOfRole(PinnedTable t, ColumnRole role, int fallback)
         {
