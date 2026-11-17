@@ -150,6 +150,7 @@ namespace Ruri.RipperHook.BlenderBridge
         {
             _decoderId = decoder_id ?? "";
             _gameRoot = game_root ?? "";
+            CabMap.GameRoot = game_root ?? "";
             Console.WriteLine($"[Hook] Initialize(decoder={_decoderId}, root={_gameRoot})");
         }
 
@@ -261,7 +262,7 @@ namespace Ruri.RipperHook.BlenderBridge
                                                 string[] named_args, CancellationToken token)
         {
             var args = NamedArgs.Parse(named_args);
-            Console.WriteLine($"[Hook] GameDataTable({dataset_id})");
+            Console.WriteLine($"[Hook] GameDataTable({dataset_id})  args=[{string.Join(",", named_args ?? Array.Empty<string>())}]");
 
             // ---- 已实现的 core 数据集 ----
             switch (dataset_id)
@@ -273,11 +274,31 @@ namespace Ruri.RipperHook.BlenderBridge
                 case "core.folders.exists":   return Datasets.FolderExists(map, args.GetString("folder"));
                 case "core.folders.of":       return Datasets.FolderOf(map, args.GetInt("row"), args.GetString("query"), args.GetString("folder"));
                 case "core.select":           return Datasets.Select(map, args.GetString("query"));
+                case "endfield.roster.cast":     return Datasets.Cast();
+                case "endfield.roster.language": return Datasets.Language(args.GetString("locale"));
+                case "endfield.story.units":     return Datasets.StoryUnits(args.GetString("channel"), args.GetString("language"));
+                case "endfield.story.clips":     return Datasets.StoryClips(args.GetString("channel"), args.GetString("unit"), args.GetString("actor"), args.GetString("language"));
+                case "core.statement.skeletons": return Statement.Skeletons(args.GetString("seed"));
+                case "core.statement.roots":     return Statement.Roots(args.GetString("seed"));
+                case "core.statement.nodes":     return Statement.Nodes(args.GetString("seed"));
+                case "core.statement.report":    return Statement.Report(args.GetString("seed"));
+                case "core.bases":               return Statement.Bases();
+                case "core.statement.meshes":    return Statement.Meshes(args.GetString("seed"));
+                case "core.statement.materials": return Statement.Materials(args.GetString("seed"));
+                case "core.statement.avatars":   return Statement.Avatars(args.GetString("seed"));
+                case "core.statement.scene_lighting": return Statement.Empty("core.statement.scene_lighting");
+                case "core.statement.morphs":    return Statement.Morphs(args.GetString("seed"));
+                case "core.clip.source_skeleton":return Statement.Empty("core.clip.source_skeleton");
+                case "core.statement.colliders": return Statement.Empty("core.statement.colliders");
+                case "core.statement.clips":     return Statement.Empty("core.statement.clips");
+                case "core.statement.animators": return Statement.Empty("core.statement.animators");
+                case "core.statement.controllers": return Statement.Empty("core.statement.controllers");
+                case "core.statement.textures":  return Statement.Textures(args.GetString("seed"));
                 // TODO: core.folders.children / files / exists / of
                 // TODO: core.select / core.deps / core.shaders / core.shaders.all
                 // TODO: endfield.*
                 default:
-                    Console.WriteLine($"[Hook] !! 未实现的数据集: {dataset_id} —— 返回空表");
+                    Console.WriteLine($"[Hook] !! 未实现: {dataset_id}  args=[{string.Join(",", named_args ?? Array.Empty<string>())}]");
                     return new PinnedTable.Builder("empty." + dataset_id).Build();
             }
         }
@@ -297,8 +318,12 @@ namespace Ruri.RipperHook.BlenderBridge
                     return Datasets.Order(map, ids, args.GetString("column"), args.GetInt("direction"));
                 }
                 // TODO: 其它 blob 数据集
+                case "core.statement.texture":
+                case "core.statement.audioclip":
+                    Console.WriteLine($"[Hook] {dataset_id} 暂无像素/音频数据，返回空");
+                    return Array.Empty<byte>();
                 default:
-                    Console.WriteLine($"[Hook] !! 未实现的 blob 数据集: {dataset_id} —— 返回空");
+                    Console.WriteLine($"[Hook] !! 未实现 blob: {dataset_id}");
                     return Array.Empty<byte>();
             }
         }
@@ -308,8 +333,9 @@ namespace Ruri.RipperHook.BlenderBridge
                                     int sort_direction, int window, bool ordered,
                                     string label_column, string group_column)
         {
-            // TODO: 按插件 view 代码补全；先返回一个能跑的空视图
-            return new View { Handle = handle, Rows = Array.Empty<int>() };
+            return ViewBuilder.Build(handle, facet, query, rules, note, shipped_only,
+                                     sort_column, sort_direction, window, ordered,
+                                     label_column, group_column, _hostTables);
         }
 
         public static void ReleaseStatement(CabMapHandle map, string[] named_args)
