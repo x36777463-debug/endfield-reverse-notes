@@ -106,14 +106,19 @@ namespace Ruri.RipperHook.BlenderBridge
             var key = parts[2];
             if (key.Length < 3) return null;
 
+            // 只收已知分类，其余（道具/特效/场景）不进角色表
             string kind = cat switch
             {
-                "actor"   => "Character",
-                "monster" => "Monster",
-                "item"    => "Item",
-                "npc"     => "Npc",
-                _         => cat,
+                "actor"    => "Character",
+                "monster"  => "Monster",
+                "item"     => "Item",
+                "npc"      => "Npc",
+                "vehicle"  => "Vehicle",
+                _          => null,
             };
+            if (kind == null) return null;
+            // 角色名里不该有数字开头（那些是路径片段）
+            if (char.IsDigit(key[0])) return null;
             return (kind, key);
         }
 
