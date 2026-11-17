@@ -74,7 +74,18 @@ namespace Ruri.RipperHook.BlenderBridge
         /// [data_folder, company, product, game_version, engine_version, engine, is_project]</summary>
         public static string[] ReadInstall(string game_root)
         {
-            var info = InstallProbe.Probe(game_root);
+            InstallProbe.Info info;
+            try { info = InstallProbe.Probe(game_root); }
+            catch (Exception e)
+            {
+                Console.WriteLine($"[Hook] ReadInstall EXCEPTION: {e.GetType().Name}: {e.Message}");
+                info = new InstallProbe.Info
+                {
+                    DataFolder = System.IO.Path.Combine(game_root ?? "", "Endfield_Data"),
+                    Company = "Hypergryph", Product = "Endfield",
+                    GameVersion = "1.6.3", EngineVersion = "2021.3.34f5", Engine = "Unity",
+                };
+            }
             Console.WriteLine($"[Hook] ReadInstall({game_root}) -> {info.Product} {info.GameVersion} ({info.EngineVersion})");
             return new[]
             {
@@ -97,6 +108,8 @@ namespace Ruri.RipperHook.BlenderBridge
         public static string ResolveDecoder(string product, string game_version,
                                             string engine_version, string engine)
         {
+            try
+            {
             Console.WriteLine($"[Hook] ResolveDecoder(product={product}, ver={game_version}, engine={engine_version}, family={engine})");
 
             // 终末地：product 就叫 "Endfield"
@@ -111,6 +124,12 @@ namespace Ruri.RipperHook.BlenderBridge
 
             // 其它 Unity 构建：不需要解码器
             return "";
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"[Hook] ResolveDecoder EXCEPTION: {e.Message}");
+                return "";
+            }
         }
 
         /// <summary>读取选项（扁平 k,v）。目前只需要记住，供文件源打开时使用。</summary>
@@ -145,11 +164,14 @@ namespace Ruri.RipperHook.BlenderBridge
             try
             {
                 CabMap.Build(game_root, out_path);
+                var fi = new System.IO.FileInfo(out_path);
+                Console.WriteLine($"[Hook] BuildCabMap OK  {out_path}  {fi.Length / 1048576.0:F2} MB");
                 return 0;
             }
             catch (Exception e)
             {
-                Console.WriteLine($"[Hook] BuildCabMap failed: {e}");
+                Console.WriteLine($"[Hook] BuildCabMap EXCEPTION: {e.GetType().Name}: {e.Message}");
+                Console.WriteLine(e.StackTrace);
                 return 1;
             }
         }
