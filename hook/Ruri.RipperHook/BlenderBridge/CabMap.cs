@@ -153,6 +153,50 @@ namespace Ruri.RipperHook.BlenderBridge
             }
         }
 
+        /// <summary>最近一次 Load 的表，供 statement 层查行</summary>
+        public static CabMapHandle Current;
+        /// <summary>游戏根目录（Initialize 时设置），用于定位 .chk</summary>
+        public static string GameRoot = "";
+
+        private static Dictionary<string, string> _chunkCache;
+
+        /// <summary>按逻辑路径查行</summary>
+        public static CabRow LookupByName(string name)
+        {
+            var h = Current;
+            if (h == null || string.IsNullOrEmpty(name)) return null;
+            foreach (var r in h.Rows)
+                if (string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase)) return r;
+            return null;
+        }
+
+        /// <summary>chunk 名 → .chk 真实路径</summary>
+        public static string ChunkPathOf(string cab)
+        {
+            if (string.IsNullOrEmpty(cab)) return null;
+            if (_chunkCache == null)
+            {
+                _chunkCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var roots = new List<string>();
+                var env = Environment.GetEnvironmentVariable("RURI_VFS");
+                if (!string.IsNullOrEmpty(env)) roots.Add(env);
+                if (!string.IsNullOrEmpty(GameRoot))
+                {
+                    roots.Add(Path.Combine(GameRoot, "Endfield_Data", "StreamingAssets", "VFS"));
+                    roots.Add(Path.Combine(GameRoot, "StreamingAssets", "VFS"));
+                }
+                foreach (var r in roots)
+                {
+                    if (!Directory.Exists(r)) continue;
+                    foreach (var f in Directory.GetFiles(r, "*.chk", SearchOption.AllDirectories))
+                        _chunkCache[Path.GetFileNameWithoutExtension(f)] = f;
+                    if (_chunkCache.Count > 0) break;
+                }
+                Console.WriteLine($"[CabMap] chunk 路径缓存 {_chunkCache.Count} 个");
+            }
+            return _chunkCache.TryGetValue(cab, out var p) ? p : null;
+        }
+
         public static CabMapHandle Load(string path)
         {
             var h = new CabMapHandle { Path = path };
@@ -195,6 +239,7 @@ namespace Ruri.RipperHook.BlenderBridge
                 h.Rows[i].Cab = (ci >= 0 && ci < h.CabNames.Count) ? h.CabNames[ci] : "";
             }
 
+            Current = h;
             Console.WriteLine($"[CabMap] loaded {h.Rows.Count} 行, {h.CabNames.Count} cab");
             return h;
         }
