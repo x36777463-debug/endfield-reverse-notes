@@ -3,6 +3,7 @@
 // .Titles / .Roles / .Kinds / .Addresses / .Lengths / .Dispose() 完全一致
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 
 namespace Ruri.RipperHook.BlenderBridge.Tables
@@ -50,6 +51,8 @@ namespace Ruri.RipperHook.BlenderBridge.Tables
 
         /// <summary>搜索用的行文本（可选，Builder.Text 时填充）</summary>
         public string[] SearchRows;
+        /// <summary>整表文本快照（小表才建），供 View 过滤/排序用</summary>
+        public string[][] Snapshot;
         public int[]    SearchKeys;     // 行号映射
         private static int _seq;
         public string   Handle    { get; }
@@ -95,6 +98,7 @@ namespace Ruri.RipperHook.BlenderBridge.Tables
             private readonly List<Func<int, ColumnBuffer>> _makers = new();
             private int _rows = -1;
             private string[] _searchRows;   // 第一列文本，供 SearchDataTable 用
+            private readonly List<(string col, string[] vals)> _columns = new();
 
             public Builder(string name, object handle = null)
             {
@@ -112,6 +116,7 @@ namespace Ruri.RipperHook.BlenderBridge.Tables
             /// <summary>int64 标量列</summary>
             public Builder Int(string name, long[] values, ColumnRole role = ColumnRole.None, string title = null)
             {
+                _columns.Add((name, values.Select(v => v.ToString()).ToArray()));
                 Track(name, ColumnKind.Int, role, title, _ => new ColumnBuffer { Kind = ColumnKind.Int, Data = values });
                 return this;
             }
@@ -119,6 +124,7 @@ namespace Ruri.RipperHook.BlenderBridge.Tables
             /// <summary>float64 标量列</summary>
             public Builder Real(string name, double[] values, ColumnRole role = ColumnRole.None, string title = null)
             {
+                _columns.Add((name, values.Select(v => v.ToString()).ToArray()));
                 Track(name, ColumnKind.Real, role, title, _ => new ColumnBuffer { Kind = ColumnKind.Real, Data = values });
                 return this;
             }
@@ -127,6 +133,7 @@ namespace Ruri.RipperHook.BlenderBridge.Tables
             public Builder Text(string name, string[] values, ColumnRole role = ColumnRole.None, string title = null)
             {
                 if (_searchRows == null) _searchRows = values;
+                _columns.Add((name, values));
                 Track(name, ColumnKind.Text, role, title, _ =>
                 {
                     var offsets = new int[values.Length + 1];
@@ -222,6 +229,18 @@ namespace Ruri.RipperHook.BlenderBridge.Tables
                     table.Lengths[c * 2 + 1]   = buf.OffsetBytes;
                 }
                 table.SearchRows = _searchRows;
+                // 小表建快照（<= 60000 行），View 用它过滤
+                if (rows <= 60000 && _columns.Count > 0)
+                {
+                    var snap = new string[rows][];
+                    for (int r = 0; r < rows; r++)
+                    {
+                        snap[r] = new string[_columns.Count];
+                        for (int c = 0; c < _columns.Count; c++)
+                            snap[r][c] = r < _columns[c].vals.Length ? (_columns[c].vals[r] ?? "") : "";
+                    }
+                    table.Snapshot = snap;
+                }
                 return table;
             }
         }
