@@ -269,6 +269,8 @@ namespace Ruri.RipperHook.BlenderBridge
                 case "core.installs": return Datasets.Installs(_installs.Keys);
                 case "core.rows":     return Datasets.Rows(map);
                 case "core.datasets": return Datasets.DatasetList();
+                case "core.folders.children": return Datasets.FolderChildren(map, args.GetString("folder"));
+                case "core.folders.exists":   return Datasets.FolderExists(map, args.GetString("folder"));
                 // TODO: core.folders.children / files / exists / of
                 // TODO: core.select / core.deps / core.shaders / core.shaders.all
                 // TODO: endfield.*
@@ -285,6 +287,12 @@ namespace Ruri.RipperHook.BlenderBridge
             {
                 case "core.folders.files":
                     return Datasets.FolderFiles(map, args.GetString("folder"));
+                case "core.rows.order":
+                {
+                    var ids = new int[payload.Length / 4];
+                    Buffer.BlockCopy(payload, 0, ids, 0, payload.Length - payload.Length % 4);
+                    return Datasets.Order(map, ids, args.GetString("column"), args.GetInt("direction"));
+                }
                 // TODO: 其它 blob 数据集
                 default:
                     throw new NotSupportedException($"blob dataset not implemented: {dataset_id}");
