@@ -92,11 +92,7 @@ namespace Ruri.RipperHook.BlenderBridge
         public int GetInt(string key, int def = 0) => int.TryParse(GetString(key), out var v) ? v : def;
     }
 
-    public sealed class View
-    {
-        public string Handle;
-        public int[] Rows = Array.Empty<int>();
-    }
+
 
     /// <summary>已实现的数据集</summary>
     public static class Datasets
@@ -145,7 +141,9 @@ namespace Ruri.RipperHook.BlenderBridge
                 kinds[i] = dot >= 0 && dot < name.Length - 1 ? name.Substring(dot + 1) : "";
                 conts[i] = name;                        // 容器 = bundle 路径（插件按前缀匹配锚点）
                 var realTypes = BundleTypeIndex.Lookup(name);
-                tnames[i] = realTypes.Length > 0 ? realTypes : kinds[i];
+                var effective = realTypes.Length > 0 ? realTypes : kinds[i];
+                tnames[i] = effective;
+                kinds[i]  = effective;          // type 列也显示真实类型
                 deps[i] = 0;
             }
             var b = new PinnedTable.Builder("core.rows", map);
@@ -161,6 +159,57 @@ namespace Ruri.RipperHook.BlenderBridge
             b.Int ("deps",    deps);
             b.Int ("size",    sizes,   ColumnRole.Detail);
             b.Int ("shaded",  shaded);
+            return b.Build();
+        }
+
+        /// <summary>endfield.roster.cast —— 从动画名反推的角色表</summary>
+        public static PinnedTable Cast()
+        {
+            var all = CastIndex.All();
+            int n = all.Count;
+            var keys    = new string[n];
+            var labels  = new string[n];
+            var details = new string[n];
+            var groups  = new string[n];
+            var kinds   = new string[n];
+            var anchors = new string[n];
+            var hits    = new long[n];
+            var shipped = new long[n];
+            var clips   = new long[n];
+            for (int i = 0; i < n; i++)
+            {
+                var e = all[i];
+                keys[i] = e.Key;
+                labels[i] = string.IsNullOrEmpty(e.Label) ? e.Key : e.Label;
+                details[i] = $"{e.ClipCount} clip / {e.MeshCount} mesh";
+                groups[i] = e.Kind;
+                kinds[i] = e.Kind;
+                anchors[i] = e.Anchor;
+                hits[i] = e.AnchorHits;
+                clips[i] = e.ClipCount;
+                shipped[i] = e.ClipCount > 0 ? 1 : 0;
+            }
+            var b = new PinnedTable.Builder("endfield.roster.cast");
+            b.SetRowCount(n);
+            b.Text("key",    keys,    ColumnRole.Key);
+            b.Text("label",  labels,  ColumnRole.Label);
+            b.Text("name",   labels);
+            b.Text("detail", details, ColumnRole.Detail);
+            b.Text("group",  groups,  ColumnRole.Group);
+            b.Text("kind",   kinds,   ColumnRole.Facet);
+            b.Text("anchor", anchors);
+            b.Int ("hits",   hits);
+            b.Int ("clips",  clips,   ColumnRole.Detail);
+            b.Int ("shipped",shipped);
+            return b.Build();
+        }
+
+        /// <summary>endfield.roster.language —— 先返回单一语言</summary>
+        public static PinnedTable Language(string locale)
+        {
+            var b = new PinnedTable.Builder("endfield.roster.language");
+            b.SetRowCount(1);
+            b.Text("language", new[] { "zh_HANS" }, ColumnRole.Key);
             return b.Build();
         }
 
