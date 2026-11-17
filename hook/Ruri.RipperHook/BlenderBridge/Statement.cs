@@ -357,7 +357,7 @@ namespace Ruri.RipperHook.BlenderBridge
                 var m = p.MeshObjects[i];
                 idxB[i]  = PackU32(F(m, "m_Indices"));
                 secB[i]  = PackSections(F(m, "m_SubMeshes"));
-                bindB[i] = PackF32(F(m, "m_BindPose"));
+                bindB[i] = PackMatrices(F(m, "m_BindPose"));
                 skinB[i] = Array.Empty<byte>();
             }
 
@@ -413,6 +413,29 @@ namespace Ruri.RipperHook.BlenderBridge
                 }
             return l.ToArray();
         }
+        /// <summary>把 Matrix4x4[] 打成 float32[]（每矩阵 16 个）</summary>
+        private static byte[] PackMatrices(object seq)
+        {
+            var l = new List<byte>();
+            if (seq is not System.Collections.IEnumerable e) return l.ToArray();
+            foreach (var item in e)
+            {
+                if (item == null) { for (int k = 0; k < 16; k++) l.AddRange(BitConverter.GetBytes(0f)); continue; }
+                var ty = item.GetType();
+                var fields = ty.GetFields(BindingFlags.Public | BindingFlags.Instance)
+                               .OrderBy(f => f.Name).ToArray();
+                int wrote = 0;
+                foreach (var fld in fields)
+                {
+                    if (wrote >= 16) break;
+                    try { l.AddRange(BitConverter.GetBytes(Convert.ToSingle(fld.GetValue(item)))); wrote++; } catch { }
+                }
+                for (; wrote < 16; wrote++) l.AddRange(BitConverter.GetBytes(0f));
+                if (l.Count > 4000000) break;
+            }
+            return l.ToArray();
+        }
+
         private static byte[] PackF32(object seq)
         {
             var l = new List<byte>();
