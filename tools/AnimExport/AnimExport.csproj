@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>AnimExport</AssemblyName>
+    <RestorePackagesPath>D:\ef\tools\AnimExport\packages</RestorePackagesPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="AnimeStudio"><HintPath>D:\ef\tools\ShaderDump\bin\Release\net9.0\AnimeStudio.dll</HintPath></Reference>
+    <Reference Include="AnimeStudio.Endfield"><HintPath>D:\ef\tools\ShaderDump\bin\Release\net9.0\AnimeStudio.Endfield.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>
