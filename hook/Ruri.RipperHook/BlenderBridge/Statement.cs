@@ -29,6 +29,8 @@ namespace Ruri.RipperHook.BlenderBridge
             public List<int>    TransformParent = new();
             public List<string> TransformPath = new();
             public List<string> MeshKeys = new();
+            public List<object> MeshObjects = new();      // 原始 AnimeStudio Mesh
+            public List<string> MeshContainers = new();
             public List<string> SkeletonBones = new();      // "路径|px,py,pz|qx,qy,qz,qw|sx,sy,sz"
             public bool Loaded;
             public string Error = "";
@@ -48,6 +50,11 @@ namespace Ruri.RipperHook.BlenderBridge
             _cache[seed] = p;
 
             var bundles = CharacterIndex.ModelBundlesOf(seed);
+            // 优先 body / 主体网格，其次其它，最多 120 个
+            bundles = bundles
+                .OrderByDescending(b => b.Contains("body", StringComparison.OrdinalIgnoreCase) ? 100 :
+                                        b.Contains("_lod0", StringComparison.OrdinalIgnoreCase) ? 50 : 0)
+                .Take(120).ToList();
             p.BundlePaths = bundles;
             Console.WriteLine($"[Stmt] seed={seed} 候选 bundle {bundles.Count} 个");
 
@@ -57,7 +64,7 @@ namespace Ruri.RipperHook.BlenderBridge
             Directory.CreateDirectory(tmpDir);
             int parsed = 0;
 
-            foreach (var rel in bundles.Take(24))
+            foreach (var rel in bundles)
             {
                 var tmp = Path.Combine(tmpDir, Path.GetFileName(rel));
                 try
@@ -94,7 +101,12 @@ namespace Ruri.RipperHook.BlenderBridge
                                 {
                                     var m = new Mesh(new ObjectReader(sf.reader, sf, info, mgr.Game));
                                     var nm = (string)F(m, "m_Name");
-                                    if (!string.IsNullOrEmpty(nm) && !p.MeshKeys.Contains(nm)) p.MeshKeys.Add(nm);
+                                    if (!string.IsNullOrEmpty(nm) && !p.MeshKeys.Contains(nm))
+                                    {
+                                        p.MeshKeys.Add(nm);
+                                        p.MeshObjects.Add(m);
+                                        p.MeshContainers.Add(rel);
+                                    }
                                 }
                                 catch { }
                             }
@@ -176,6 +188,37 @@ namespace Ruri.RipperHook.BlenderBridge
         public static PinnedTable Skeletons(string seed)
         {
             var p = Load(seed);
+            // 从骨骼数最多的 Mesh 取骨架（body 通常 105 骨）
+            if (p.SkeletonBones.Count == 0 && p.MeshObjects.Count > 0)
+            {
+                object best = null; int bestN = 0; string bestName = "";
+                foreach (var mo in p.MeshObjects)
+                {
+                    var hs = F(mo, "m_BoneNameHashes") as System.Collections.IEnumerable;
+                    int c = 0; if (hs != null) foreach (var _ in hs) c++;
+                    if (c > bestN) { bestN = c; best = mo; bestName = (string)F(mo, "m_Name") ?? ""; }
+                }
+                if (best != null)
+                {
+                    var hs = F(best, "m_BoneNameHashes") as System.Collections.IEnumerable;
+                    var ps = F(best, "m_BindPose") as System.Collections.IEnumerable;
+                    var plist = new List<float>();
+                    if (ps != null) foreach (var x in ps) { try { plist.Add(Convert.ToSingle(x)); } catch { plist.Add(0); } }
+                    int i = 0;
+                    if (hs != null)
+                        foreach (var h in hs)
+                        {
+                            uint hv = 0; try { hv = Convert.ToUInt32(h); } catch { }
+                            // bindpose 是 4x4：取平移分量（第 13/14/15 个）
+                            string tr = "";
+                            int o = i * 16;
+                            if (o + 15 < plist.Count) tr = $"{plist[o+12]},{plist[o+13]},{plist[o+14]}";
+                            p.SkeletonBones.Add($"bone_{hv:X8}|{tr}");
+                            i++;
+                        }
+                    Console.WriteLine($"[Stmt] 骨架来自 {bestName}，{p.SkeletonBones.Count} 骨");
+                }
+            }
             int n = p.SkeletonBones.Count;
             var skelKey = p.BundlePaths.Count > 0 ? Path.GetFileNameWithoutExtension(p.BundlePaths[0]) : "skeleton";
             var keys = Enumerable.Repeat("skeleton_" + skelKey, n).ToArray();
@@ -278,6 +321,130 @@ namespace Ruri.RipperHook.BlenderBridge
             b.Int ("layer", zeros.Select(x => (long)x).ToArray());
             b.Text("avatar", empty);
             return b.Build();
+        }
+
+        /// <summary>core.statement.meshes —— 从 AnimeStudio 的 Mesh 对象直接建</summary>
+        public static PinnedTable Meshes(string seed)
+        {
+            var p = Load(seed);
+            int n = p.MeshObjects.Count;
+            var key = new string[n]; var name = new string[n];
+            var positions = new string[n]; var normals = new string[n]; var tangents = new string[n];
+            var colors = new string[n]; var uvSets = new string[n]; var uv = new string[n];
+            var bonesA = new string[n]; var skelA = new string[n];
+            var idxBlob = new List<byte[]>(); var secBlob = new List<byte[]>();
+            var bindBlob = new List<byte[]>(); var skinBlob = new List<byte[]>();
+            var lod = new long[n]; var baked = new long[n];
+
+            for (int i = 0; i < n; i++)
+            {
+                var m = p.MeshObjects[i];
+                var nm = (string)F(m, "m_Name") ?? ("mesh_" + i);
+                key[i] = nm; name[i] = nm;
+                lod[i] = 0; baked[i] = 0;
+
+                positions[i] = JoinFloats(F(m, "m_Vertices"));
+                normals[i]   = JoinFloats(F(m, "m_Normals"));
+                tangents[i]  = JoinFloats(F(m, "m_Tangents"));
+                colors[i]    = JoinFloats(F(m, "m_Colors"));
+
+                // UV：m_UV0 是主集
+                var uv0 = JoinFloats(F(m, "m_UV0"));
+                uvSets[i] = uv0.Length > 0 ? "0" : "";
+                uv[i] = uv0;
+
+                // 索引：uint32
+                idxBlob.Add(PackInts(F(m, "m_Indices"), 4));
+                // 子网格 → sections (first, count, slot)
+                secBlob.Add(PackSections(F(m, "m_SubMeshes")));
+
+                // 骨骼：m_BoneNameHashes + m_BindPose
+                var hashes = F(m, "m_BoneNameHashes") as System.Collections.IEnumerable;
+                var poses  = F(m, "m_BindPose") as System.Collections.IEnumerable;
+                var boneNames = new List<string>();
+                if (hashes != null)
+                    foreach (var h in hashes)
+                        boneNames.Add("bone_" + Convert.ToUInt32(h ?? 0u).ToString("X8"));
+                bonesA[i] = string.Join(";", boneNames);
+                skelA[i]  = boneNames.Count > 0 ? ("skeleton_" + nm) : "";
+                bindBlob.Add(PackFloats(poses));
+            }
+
+            var b = new PinnedTable.Builder("core.statement.meshes");
+            b.SetRowCount(n);
+            b.Text("key", key, ColumnRole.Key);
+            b.Text("name", name, ColumnRole.Label);
+            b.Text("positions", positions);
+            b.Text("normals", normals);
+            b.Text("tangents", tangents);
+            b.Text("colors", colors);
+            b.Text("uvSets", uvSets);
+            b.Text("uv", uv);
+            b.Text("bones", bonesA);
+            b.Text("skeleton", skelA);
+            b.Int ("lod", lod); b.Int ("baked", baked);
+            return b.Build();
+        }
+
+        private static string JoinFloats(object seq)
+        {
+            if (seq is not System.Collections.IEnumerable e) return "";
+            var sb = new StringBuilder();
+            int k = 0;
+            foreach (var v in e)
+            {
+                if (k++ > 0) sb.Append(' ');
+                sb.Append(Convert.ToSingle(v ?? 0f).ToString("R",
+                    System.Globalization.CultureInfo.InvariantCulture));
+                if (k > 400000) break;
+            }
+            return sb.ToString();
+        }
+
+        private static byte[] PackInts(object seq, int size)
+        {
+            var list = new List<byte>();
+            if (seq is System.Collections.IEnumerable e)
+                foreach (var v in e)
+                {
+                    var x = Convert.ToUInt32(v ?? 0u);
+                    list.AddRange(BitConverter.GetBytes(x));
+                    if (list.Count > 4000000) break;
+                }
+            return list.ToArray();
+        }
+
+        private static byte[] PackSections(object subs)
+        {
+            var list = new List<byte>();
+            int first = 0;
+            if (subs is System.Collections.IEnumerable e)
+            {
+                int slot = 0;
+                foreach (var s in e)
+                {
+                    var cnt = Convert.ToInt32(F(s, "indexCount") ?? 0);
+                    list.AddRange(BitConverter.GetBytes(first));
+                    list.AddRange(BitConverter.GetBytes(cnt));
+                    list.AddRange(BitConverter.GetBytes(slot));
+                    first += cnt; slot++;
+                }
+            }
+            return list.ToArray();
+        }
+
+        private static byte[] PackFloats(object seq)
+        {
+            var list = new List<byte>();
+            if (seq is System.Collections.IEnumerable e)
+                foreach (var v in e)
+                {
+                    float fv = 0;
+                    try { fv = Convert.ToSingle(v ?? 0f); } catch { }
+                    list.AddRange(BitConverter.GetBytes(fv));
+                    if (list.Count > 4000000) break;
+                }
+            return list.ToArray();
         }
 
         public static PinnedTable Report(string seed)
