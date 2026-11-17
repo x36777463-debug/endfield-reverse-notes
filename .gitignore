@@ -4,3 +4,27 @@ obj/
 *.pdb
 *.deps.json
 *.runtimeconfig.json
+
+# ---- 大产物与第三方二进制（不入库，2.2GB+642MB）----
+yaml/
+*.cabmap
+*.zip
+*.nupkg
+*.rdc
+*.blend
+*.blend1
+*.png
+*.exe
+*.obj
+
+tools/AssetRipper/
+tools/AssetRipper13/
+tools/RenderDoc/
+
+# ---- 编译中间件 ----
+*.cache
+*.tlog
+*.lastbuildstate
+.vs/
+__pycache__/
+*.pyc

@@ -1,4 +1,4 @@
-// CabMap —— bundle 名 → 文件位置 的索引
+﻿// CabMap —— bundle 名 → 文件位置 的索引
 // 捷径：直接读我们已生成的 vfs_index.tsv（418,339 条，列：group blc name chunk off len enc bt）
 using System;
 using System.Collections.Generic;
@@ -43,8 +43,57 @@ namespace Ruri.RipperHook.BlenderBridge
         ///   ① 直接指向 vfs_index.tsv
         ///   ② 指向 StreamingAssets（此时约定索引在 &lt;root&gt;\vfs_index.tsv 或环境变量）
         /// </summary>
+    /// <summary>裸 Unity 资产目录（*.prefab / *.asset / *.mat）</summary>
+    public static bool IsAssetFolder(string root)
+    {
+        if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return false;
+        try
+        {
+            if (Directory.GetFiles(root, "*.prefab", SearchOption.AllDirectories).Length > 0) return true;
+            if (Directory.GetFiles(root, "*.asset", SearchOption.AllDirectories).Length > 0) return true;
+            if (Directory.GetFiles(root, "*.mat", SearchOption.AllDirectories).Length > 0) return true;
+        }
+        catch { }
+        return false;
+    }
+
+    /// <summary>扫裸资产目录：path -> (offset 0, size)，Cab 存绝对路径</summary>
+    public static void BuildFromFolder(string root, string out_path)
+    {
+        var handle = new CabMapHandle { Path = out_path };
+        var cabIndex = new Dictionary<string, int>();
+        var exts = new[] { "*.prefab", "*.asset", "*.mat", "*.png", "*.shader", "*.anim", "*.controller", "*.unity", "*.fbx" };
+        int count = 0;
+        foreach (var ext in exts)
+        {
+            string[] files;
+            try { files = Directory.GetFiles(root, ext, SearchOption.AllDirectories); }
+            catch { continue; }
+            foreach (var abs in files)
+            {
+                var rel = abs.Substring(root.Length).TrimStart((char)92, (char)47).Replace((char)92, (char)47);
+                var fi = new FileInfo(abs);
+                if (!cabIndex.TryGetValue(abs, out var ix))
+                {
+                    cabIndex[abs] = ix = handle.CabNames.Count;
+                    handle.CabNames.Add(abs);
+                }
+                handle.Rows.Add(new CabRow { Name = rel, Cab = abs, Offset = 0, Length = fi.Length });
+                count++;
+            }
+        }
+        Save(handle, out_path);
+        Console.WriteLine("[CabMap] 裸资产目录索引 " + count + " 个文件 -> " + out_path);
+    }
+
         public static void Build(string game_root, string out_path)
         {
+        if (IsAssetFolder(game_root))
+        {
+            Console.WriteLine("[CabMap] asset folder mode");
+            BuildFromFolder(game_root.Trim(), out_path);
+            return;
+        }
             var tsv = ResolveIndex(game_root);
             Console.WriteLine($"[CabMap] 读索引 {tsv}");
 
@@ -86,16 +135,26 @@ namespace Ruri.RipperHook.BlenderBridge
 
         private static string ResolveIndex(string root)
         {
-            if (File.Exists(root)) return root;
-            var candidates = new[]
+            if (!string.IsNullOrEmpty(root) && File.Exists(root)) return root;
+
+            var env = Environment.GetEnvironmentVariable("RURI_VFS_INDEX");
+            var candidates = new System.Collections.Generic.List<string>();
+            if (!string.IsNullOrEmpty(env)) candidates.Add(env);
+            if (!string.IsNullOrEmpty(root))
             {
-                Path.Combine(root ?? "", "vfs_index.tsv"),
-                Path.Combine(root ?? "", "..", "vfs_index.tsv"),
-                @"F:\ek_dump\vfs_index\vfs_index.tsv",
-            };
+                candidates.Add(Path.Combine(root, "vfs_index.tsv"));
+                var sa = Path.Combine(root, "Endfield_Data", "StreamingAssets");
+                candidates.Add(Path.Combine(sa, "vfs_index.tsv"));
+                candidates.Add(Path.Combine(sa, "VFS", "vfs_index.tsv"));
+                candidates.Add(Path.Combine(root, "StreamingAssets", "vfs_index.tsv"));
+            }
+            candidates.Add(@"F:\ek_dump\vfs_index\vfs_index.tsv");
+
             foreach (var c in candidates)
-                if (File.Exists(c)) return c;
-            throw new FileNotFoundException("找不到 vfs_index.tsv，请把路径传给 BuildCabMap 的 game_root");
+                if (File.Exists(c)) { Console.WriteLine($"[CabMap] 使用索引: {c}"); return c; }
+
+            throw new FileNotFoundException(
+                "找不到 vfs_index.tsv。把它放到 <游戏目录>\\Endfield_Data\\StreamingAssets\\ 下，或设环境变量 RURI_VFS_INDEX 指向它。");
         }
 
         // ------------------------------------------------------------------
@@ -143,6 +202,52 @@ namespace Ruri.RipperHook.BlenderBridge
             }
         }
 
+        /// <summary>最近一次 Load 的表，供 statement 层查行</summary>
+        public static CabMapHandle Current;
+        /// <summary>游戏根目录（Initialize 时设置），用于定位 .chk</summary>
+        public static string GameRoot = "";
+
+        private static Dictionary<string, string> _chunkCache;
+
+        /// <summary>按逻辑路径查行</summary>
+        public static CabRow LookupByName(string name)
+        {
+            var h = Current;
+            if (h == null || string.IsNullOrEmpty(name)) return null;
+            foreach (var r in h.Rows)
+                if (string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase)) return r;
+            return null;
+        }
+
+        /// <summary>chunk 名 → .chk 真实路径</summary>
+        public static string ChunkPathOf(string cab)
+        {
+            if (string.IsNullOrEmpty(cab)) return null;
+            // 裸资产目录模式：Cab 直接就是文件绝对路径
+            if (cab.IndexOf(':') == 1 && File.Exists(cab)) return cab;
+            if (_chunkCache == null)
+            {
+                _chunkCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var roots = new List<string>();
+                var env = Environment.GetEnvironmentVariable("RURI_VFS");
+                if (!string.IsNullOrEmpty(env)) roots.Add(env);
+                if (!string.IsNullOrEmpty(GameRoot))
+                {
+                    roots.Add(Path.Combine(GameRoot, "Endfield_Data", "StreamingAssets", "VFS"));
+                    roots.Add(Path.Combine(GameRoot, "StreamingAssets", "VFS"));
+                }
+                foreach (var r in roots)
+                {
+                    if (!Directory.Exists(r)) continue;
+                    foreach (var f in Directory.GetFiles(r, "*.chk", SearchOption.AllDirectories))
+                        _chunkCache[Path.GetFileNameWithoutExtension(f)] = f;
+                    if (_chunkCache.Count > 0) break;
+                }
+                Console.WriteLine($"[CabMap] chunk 路径缓存 {_chunkCache.Count} 个");
+            }
+            return _chunkCache.TryGetValue(cab, out var p) ? p : null;
+        }
+
         public static CabMapHandle Load(string path)
         {
             var h = new CabMapHandle { Path = path };
@@ -185,6 +290,7 @@ namespace Ruri.RipperHook.BlenderBridge
                 h.Rows[i].Cab = (ci >= 0 && ci < h.CabNames.Count) ? h.CabNames[ci] : "";
             }
 
+            Current = h;
             Console.WriteLine($"[CabMap] loaded {h.Rows.Count} 行, {h.CabNames.Count} cab");
             return h;
         }

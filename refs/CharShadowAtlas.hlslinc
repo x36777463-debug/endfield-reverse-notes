@@ -1,0 +1,72 @@
+// CharShadowAtlas.hlslinc
+// ---------------------------------------------------------------------------
+// 补上 BaseShader.shader 里缺的那一项：ssShadowMask.y（per-object shadow atlas）。
+//
+// 游戏侧（反编译 characternpr Sub0_Pass0_Fragment_b1000.hlsl）读的是：
+//   Texture2D<float4> _CharacterShadowmapTex : register(t41, space0);
+//   float4 _CharacterShadowAtlasParams[15];  // xy = tile 原点(0..1)，zw = 1/atlasSize
+//   float4 _CharacterShadowBiases[15];       // x = depth bias, y = normal bias
+//   float4 _CharacterShadowLightDir[15];     // xyz = 灯方向(世界)
+//   float4 _CharacterShadowTexelSize;        // x = 1/atlasW
+//   float4 _CharacterShadowParams;           // z = 有效灯数
+//   采样：GatherRed(sampler_LinearClamp, tileOrigin + uv * tileSize * texel*4) - 比较
+//
+// 我们自己烘的话只需要「一盏主光 + 4×4 tile 图集」，接口保持一致，方便以后换成游戏抓的图集。
+// ---------------------------------------------------------------------------
+
+TEXTURE2D(_CharShadowAtlas);
+SAMPLER(sampler_CharShadowAtlas);
+
+float4 _CharShadowAtlasParams;   // xy = tile 原点(0..1), zw = tile 尺寸(0..1)
+float4 _CharShadowBiases;        // x = depth bias(世界单位), y = normal bias(世界单位)
+float4 _CharShadowLightDir;      // xyz = 指向灯的方向(世界，已归一)
+float4x4 _CharShadowWorldToShadow;
+float4 _CharShadowParams;        // x = 开关, z = 图集有效(1)
+
+// 返回 0 = 在阴影里, 1 = 受光。与游戏 shadowB = min(min(mask.y, baseAlpha), rampA) 里的 mask.y 同义。
+float SampleCharShadowMask(float3 positionWS, float3 normalWS)
+{
+    if (_CharShadowParams.x < 0.5 || _CharShadowParams.z < 0.5)
+        return 1.0;
+
+    // 与游戏一致：法线朝向灯越正，bias 越大（防自阴影条纹）
+    float ndl = 1.0 - clamp(dot(normalWS, _CharShadowLightDir.xyz), 0.0, 0.9);
+    float3 p = positionWS
+             - _CharShadowLightDir.xyz * (ndl * _CharShadowBiases.x)
+             + normalWS * (ndl * _CharShadowBiases.y);
+
+    float4 sp = mul(_CharShadowWorldToShadow, float4(p, 1.0));
+    float w = max(sp.w, 1e-5);
+    float2 uv = sp.xy / w * 0.5 + 0.5;          // NDC → 0..1
+    uv = _CharShadowAtlasParams.xy + saturate(uv) * _CharShadowAtlasParams.zw;
+
+    float storedDepth = SAMPLE_TEXTURE2D(_CharShadowAtlas, sampler_CharShadowAtlas, uv).r; // 0=near,1=far
+    float myDepth = saturate(sp.z / w * 0.5 + 0.5);
+
+    // 4-tap 平均，等价游戏的 GatherRed + 4 次采样
+    float2 texel = _CharShadowAtlasParams.zw * (1.0 / 1024.0);
+    float acc = storedDepth;
+    acc += SAMPLE_TEXTURE2D(_CharShadowAtlas, sampler_CharShadowAtlas, uv + float2( texel.x, 0)).r;
+    acc += SAMPLE_TEXTURE2D(_CharShadowAtlas, sampler_CharShadowAtlas, uv + float2(-texel.x, 0)).r;
+    acc += SAMPLE_TEXTURE2D(_CharShadowAtlas, sampler_CharShadowAtlas, uv + float2(0,  texel.y)).r;
+    acc *= 0.25;
+
+    return (myDepth <= acc) ? 1.0 : 0.0;        // 硬边，就是 ramp 给不出来的那种
+}
+
+// ---------------------------------------------------------------------------
+// 接进 BaseShader 的方式（替换现有 _ShadowAtlasY 那个常数）：
+//
+//   float maskY = SampleCharShadowMask(positionWS, N);
+//   // 原：float maskY = _ShadowAtlasY;
+//   float shadowA = baseAlpha * maskY;
+//   float shadowB = min(min(maskY, baseAlpha), rampA);
+//   float combWeight = saturate(shadowA + rampA);
+//
+// cbuffer 里加：
+//   float4 _CharShadowAtlasParams;
+//   float4 _CharShadowBiases;
+//   float4 _CharShadowLightDir;
+//   float4x4 _CharShadowWorldToShadow;
+//   float4 _CharShadowParams;
+// ---------------------------------------------------------------------------

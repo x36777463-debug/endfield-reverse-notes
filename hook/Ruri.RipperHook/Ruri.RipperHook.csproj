@@ -1,12 +1,21 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net9.0</TargetFramework>
     <AssemblyName>Ruri.RipperHook</AssemblyName>
     <RootNamespace>Ruri.RipperHook</RootNamespace>
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
-    <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
   </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="AnimeStudio">
+      <HintPath>D:\ef\tools\MeshSkin\bin\Release\net9.0\AnimeStudio.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="AnimeStudio.Endfield">
+      <HintPath>D:\ef\tools\MeshSkin\bin\Release\net9.0\AnimeStudio.Endfield.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
 </Project>

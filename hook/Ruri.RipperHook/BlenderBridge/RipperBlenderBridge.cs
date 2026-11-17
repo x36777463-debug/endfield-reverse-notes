@@ -53,14 +53,17 @@ namespace Ruri.RipperHook.BlenderBridge
             // TODO: 若要支持多游戏解码器，扫描同目录 Modules/*.module
         }
 
-        /// <summary>扁平数组，每 3 个一组：[product, version, engine_version, ...]</summary>
+        /// <summary>扁平数组，每 3 个一组：[product, version, engine_version, ...]
+        /// product 必须和 ReadInstall 返回的 product 字符串完全一致，否则插件报
+        /// "No decoder (plain Unity build)"。</summary>
         public static string[] ListDecoders()
         {
-            // 终末地：product="Arknights Endfield"，engine="Unity"
-            return new[]
-            {
-                "Arknights Endfield", "3.0.0", "2021.3.34f5",
-            };
+            var p = InstallProbe.Last;
+            var product = p?.Product ?? "Endfield";
+            var version = p?.GameVersion ?? "1.6.3";
+            var engine  = p?.EngineVersion ?? "2021.3.34f5";
+            Console.WriteLine($"[Hook] ListDecoders -> {product} {version} ({engine})");
+            return new[] { product, version, engine };
         }
 
         // ==================================================================
@@ -71,19 +74,72 @@ namespace Ruri.RipperHook.BlenderBridge
         /// [data_folder, company, product, game_version, engine_version, engine, is_project]</summary>
         public static string[] ReadInstall(string game_root)
         {
-            Console.WriteLine($"[Hook] ReadInstall({game_root})");
-            var dataFolder = System.IO.Path.Combine(game_root ?? "", "Endfield_Data");
+            InstallProbe.Info info;
+            try { info = InstallProbe.Probe(game_root); }
+            catch (Exception e)
+            {
+                Console.WriteLine($"[Hook] ReadInstall EXCEPTION: {e.GetType().Name}: {e.Message}");
+                info = new InstallProbe.Info
+                {
+                    DataFolder = System.IO.Path.Combine(game_root ?? "", "Endfield_Data"),
+                    Company = "Hypergryph", Product = "Endfield",
+                    GameVersion = "1.6.3", EngineVersion = "2021.3.34f5", Engine = "Unity",
+                };
+            }
+            Console.WriteLine($"[Hook] ReadInstall({game_root}) -> {info.Product} {info.GameVersion} ({info.EngineVersion})");
             return new[]
             {
-                dataFolder,                 // data_folder
-                "Hypergryph",               // company
-                "Arknights Endfield",       // product
-                "3.0.0",                    // game_version
-                "2021.3.34f5",              // engine_version
-                "Unity",                    // engine
-                "True",                     // is_project
+                info.DataFolder,
+                info.Company,
+                info.Product,
+                info.GameVersion,
+                info.EngineVersion,
+                info.Engine,
+                info.IsProject ? "1" : "0",
             };
         }
+
+        // ==================================================================
+        // 2.5 解码器解析 + 读取选项（插件 ResolveDecoder / SetSourceOptions）
+        // ==================================================================
+
+        /// <summary>这个安装该用哪个解码器；返回 "" 表示纯 Unity 构建、不需要解码器。
+        /// 规则：先按 product 精确匹配，再按引擎族兜底（对应 HookCatalog.Resolve）。</summary>
+        public static string ResolveDecoder(string product, string game_version,
+                                            string engine_version, string engine)
+        {
+            try
+            {
+            Console.WriteLine($"[Hook] ResolveDecoder(product={product}, ver={game_version}, engine={engine_version}, family={engine})");
+
+            // 终末地：product 就叫 "Endfield"
+            if (!string.IsNullOrEmpty(product) &&
+                (product.Equals("Endfield", StringComparison.OrdinalIgnoreCase) ||
+                 product.IndexOf("Endfield", StringComparison.OrdinalIgnoreCase) >= 0))
+            {
+                var id = InstallProbe.DecoderId(product, string.IsNullOrEmpty(game_version) ? "1.6.3" : game_version);
+                Console.WriteLine($"[Hook]   -> {id}");
+                return id;
+            }
+
+            // 其它 Unity 构建：不需要解码器
+            return "";
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"[Hook] ResolveDecoder EXCEPTION: {e.Message}");
+                return "";
+            }
+        }
+
+        /// <summary>读取选项（扁平 k,v）。目前只需要记住，供文件源打开时使用。</summary>
+        public static void SetSourceOptions(string[] flat)
+        {
+            _sourceOptions = flat ?? Array.Empty<string>();
+            Console.WriteLine($"[Hook] SetSourceOptions({_sourceOptions.Length / 2} 项)");
+        }
+
+        private static string[] _sourceOptions = Array.Empty<string>();
 
         // ==================================================================
         // 3. 会话初始化
@@ -94,6 +150,7 @@ namespace Ruri.RipperHook.BlenderBridge
         {
             _decoderId = decoder_id ?? "";
             _gameRoot = game_root ?? "";
+            CabMap.GameRoot = game_root ?? "";
             Console.WriteLine($"[Hook] Initialize(decoder={_decoderId}, root={_gameRoot})");
         }
 
@@ -108,11 +165,14 @@ namespace Ruri.RipperHook.BlenderBridge
             try
             {
                 CabMap.Build(game_root, out_path);
+                var fi = new System.IO.FileInfo(out_path);
+                Console.WriteLine($"[Hook] BuildCabMap OK  {out_path}  {fi.Length / 1048576.0:F2} MB");
                 return 0;
             }
             catch (Exception e)
             {
-                Console.WriteLine($"[Hook] BuildCabMap failed: {e}");
+                Console.WriteLine($"[Hook] BuildCabMap EXCEPTION: {e.GetType().Name}: {e.Message}");
+                Console.WriteLine(e.StackTrace);
                 return 1;
             }
         }
@@ -202,7 +262,7 @@ namespace Ruri.RipperHook.BlenderBridge
                                                 string[] named_args, CancellationToken token)
         {
             var args = NamedArgs.Parse(named_args);
-            Console.WriteLine($"[Hook] GameDataTable({dataset_id})");
+            Console.WriteLine($"[Hook] GameDataTable({dataset_id})  args=[{string.Join(",", named_args ?? Array.Empty<string>())}]");
 
             // ---- 已实现的 core 数据集 ----
             switch (dataset_id)
@@ -210,11 +270,37 @@ namespace Ruri.RipperHook.BlenderBridge
                 case "core.installs": return Datasets.Installs(_installs.Keys);
                 case "core.rows":     return Datasets.Rows(map);
                 case "core.datasets": return Datasets.DatasetList();
+                case "core.folders.children": return Datasets.FolderChildren(map, args.GetString("folder"));
+                case "core.folders.exists":   return Datasets.FolderExists(map, args.GetString("folder"));
+                case "core.folders.of":       return Datasets.FolderOf(map, args.GetInt("row"), args.GetString("query"), args.GetString("folder"));
+                case "core.select":           return Datasets.Select(map, args.GetString("query"));
+                case "endfield.roster.cast":     return Datasets.Cast();
+                case "endfield.roster.language": return Datasets.Language(args.GetString("locale"));
+                case "endfield.story.units":     return Datasets.StoryUnits(args.GetString("channel"), args.GetString("language"));
+                case "endfield.story.clips":     return Datasets.StoryClips(args.GetString("channel"), args.GetString("unit"), args.GetString("actor"), args.GetString("language"));
+                case "core.statement.skeletons": return Statement.Skeletons(args.GetString("seed"));
+                case "core.statement.roots":     return Statement.Roots(args.GetString("seed"));
+                case "core.statement.nodes":     return Statement.Nodes(args.GetString("seed"));
+                case "core.statement.report":    return Statement.Report(args.GetString("seed"));
+                case "core.bases":               return Statement.Bases();
+                case "core.debug.build_shader_index": Console.WriteLine($"[Shader] built {ShaderIndex.Build()}"); return Statement.Empty("core.debug.build_shader_index");
+                case "core.statement.meshes":    return Statement.Meshes(args.GetString("seed"));
+                case "core.statement.materials": return Statement.Materials(args.GetString("seed"));
+                case "core.statement.avatars":   return Statement.Avatars(args.GetString("seed"));
+                case "core.statement.scene_lighting": return Statement.Empty("core.statement.scene_lighting");
+                case "core.statement.morphs":    return Statement.Morphs(args.GetString("seed"));
+                case "core.clip.source_skeleton":return Statement.Empty("core.clip.source_skeleton");
+                case "core.statement.colliders": return Statement.Empty("core.statement.colliders");
+                case "core.statement.clips":     return Statement.Empty("core.statement.clips");
+                case "core.statement.animators": return Statement.Empty("core.statement.animators");
+                case "core.statement.controllers": return Statement.Empty("core.statement.controllers");
+                case "core.statement.textures":  return Statement.Textures(args.GetString("seed"));
                 // TODO: core.folders.children / files / exists / of
                 // TODO: core.select / core.deps / core.shaders / core.shaders.all
                 // TODO: endfield.*
                 default:
-                    throw new NotSupportedException($"dataset not implemented: {dataset_id}");
+                    Console.WriteLine($"[Hook] !! 未实现: {dataset_id}  args=[{string.Join(",", named_args ?? Array.Empty<string>())}]");
+                    return new PinnedTable.Builder("empty." + dataset_id).Build();
             }
         }
 
@@ -226,9 +312,20 @@ namespace Ruri.RipperHook.BlenderBridge
             {
                 case "core.folders.files":
                     return Datasets.FolderFiles(map, args.GetString("folder"));
+                case "core.rows.order":
+                {
+                    var ids = new int[payload.Length / 4];
+                    Buffer.BlockCopy(payload, 0, ids, 0, payload.Length - payload.Length % 4);
+                    return Datasets.Order(map, ids, args.GetString("column"), args.GetInt("direction"));
+                }
                 // TODO: 其它 blob 数据集
+                case "core.statement.texture":
+                    return Statement.TexturePng(args.GetString("seed"), args.GetString("texture"), args.GetString("container"));
+                case "core.statement.audioclip":
+                    return Array.Empty<byte>();
                 default:
-                    throw new NotSupportedException($"blob dataset not implemented: {dataset_id}");
+                    Console.WriteLine($"[Hook] !! 未实现 blob: {dataset_id}");
+                    return Array.Empty<byte>();
             }
         }
 
@@ -237,8 +334,9 @@ namespace Ruri.RipperHook.BlenderBridge
                                     int sort_direction, int window, bool ordered,
                                     string label_column, string group_column)
         {
-            // TODO: 按插件 view 代码补全；先返回一个能跑的空视图
-            return new View { Handle = handle, Rows = Array.Empty<int>() };
+            return ViewBuilder.Build(handle, facet, query, rules, note, shipped_only,
+                                     sort_column, sort_direction, window, ordered,
+                                     label_column, group_column, _hostTables);
         }
 
         public static void ReleaseStatement(CabMapHandle map, string[] named_args)
